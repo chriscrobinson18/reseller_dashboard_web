@@ -31,6 +31,9 @@ All three transaction-aggregating functions (KPI row, Schedule C breakdown, mont
 
 ## How the cards relate (why the numbers differ)
 
+- **Schedule C Breakdown → Part III (fixed 2026-11-30)** shows cost of goods **sold**, not purchases. Its rows are: inventory at start (Line 35, lot-based, as of the day before the period), purchases by category (Line 36), and minus inventory on hand at the end (Line 41). The section total is Line 42, which equals the cost-of-goods-sold KPI. Before this it listed only the purchases under "Part III — COGS", so every dollar bought read as sold. The **filed** figure remains the full-year Part III card (stored year-end values).
+- **Summary CSV:** "Last Year" uses the stored year-end values (`{ taxYear, valuations }`, for filing). Any other period now uses lot-based inventory (`{ lotInventory }`, `lotBasedPartIII` in `csvExport.ts`), so Line 4 is cost of goods sold. Purchases-only is a fallback used only while lot data is loading.
+
 The cards answer different questions, so some totals differ on purpose:
 
 - **Expenses KPI** and the **Part II total** are the same signed sum and must match. Before 2026-11-23, Part II took `Math.abs` of each category, so a category that nets to a credit (e.g. "Credit Card Rewards" cash-back) was **added** to Part II as an expense instead of subtracted, overstating it by twice that credit. Now Part II/III rows show the negated signed sum: a credit reads as a negative and reduces the total. `computeScheduleCSummary` (CSV) was made signed the same way per IRS line.

@@ -203,6 +203,18 @@ describe('computeScheduleCSummary', () => {
     expect(s.totalExpenses).toBe(60)
   })
 
+  it('with lot-based inventory, Line 4 is cost of goods SOLD (beginning + purchases − ending), not purchases', () => {
+    const lotInventory = { beginning: 40, ending: 70, beginningAsOf: '2025-12-31', endingAsOf: '2026-11-30' }
+    const s = computeScheduleCSummary([tx({ amount: -100, schedule_c_category: 'cost_of_goods' })], [], undefined, { lotInventory })
+    expect(s.purchases).toBe(100)
+    expect(s.cogs).toBe(70) // 40 + 100 − 70
+    expect(s.partIII?.lotBased).toEqual({ beginningAsOf: '2025-12-31', endingAsOf: '2026-11-30' })
+    const csv = buildScheduleCSummaryCSV([tx({ amount: -100, schedule_c_category: 'cost_of_goods' })], [], 'Year to date', undefined, { lotInventory })
+    expect(csv).toContain('cost of goods SOLD')
+    expect(csv).toContain('Inventory at end (2026-11-30),70.00')
+    expect(csv).toContain('42,Cost of goods sold (Line 40 − Line 41) → Line 4,70.00')
+  })
+
   it('takes COGS from cost_of_goods transactions (purchases), as a positive magnitude', () => {
     const s = computeScheduleCSummary([tx({ amount: -300, schedule_c_category: 'cost_of_goods' })], [])
     expect(s.cogs).toBe(300)

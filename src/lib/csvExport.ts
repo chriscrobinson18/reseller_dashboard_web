@@ -8,9 +8,35 @@ import { computePartIII, type InventoryValuationRow, type PartIII } from './part
 
 /** Full-tax-year Part III inputs (traditional method). Only pass for a
  *  calendar-year period: Part III is never period-scoped. */
-export interface PartIIIOptions {
-  taxYear: number
-  valuations: InventoryValuationRow[]
+/**
+ * Part III basis for the Summary CSV:
+ *  - a full tax year with the stored year-end values (what you file), or
+ *  - any period with inventory valued from the lots (same as the Dashboard's
+ *    cost-of-goods-sold KPI; a management figure, not the filed one).
+ * Without it, Line 4 falls back to purchases (no inventory adjustment).
+ */
+export type PartIIIOptions =
+  | { taxYear: number; valuations: InventoryValuationRow[] }
+  | { lotInventory: { beginning: number; ending: number; beginningAsOf: string | null; endingAsOf: string } }
+
+/** Cost of goods sold for a period from lot-based inventory: beginning + purchases − ending. */
+export function lotBasedPartIII(purchases: number, inv: { beginning: number; ending: number; beginningAsOf: string | null; endingAsOf: string }): PartIII {
+  const p = Math.abs(purchases)
+  const line40 = inv.beginning + p
+  return {
+    taxYear: Number(inv.endingAsOf.slice(0, 4)),
+    beginningInventory: inv.beginning,
+    purchases: p,
+    line40,
+    endingInventory: inv.ending,
+    cogs: Math.round((line40 - inv.ending) * 100) / 100,
+    beginningSet: true,
+    endingSet: true,
+    beginningEstimated: false,
+    endingEstimated: false,
+    complete: true,
+    lotBased: { beginningAsOf: inv.beginningAsOf, endingAsOf: inv.endingAsOf },
+  }
 }
 
 // ─── Generic CSV helpers ──────────────────────────────────────────────────────
@@ -260,7 +286,9 @@ export function computeScheduleCSummary(
   const returns = 0 - returnsSigned // signed: a net credit stays negative
   const netReceipts = grossReceipts - returns
   const purchases = 0 - (perLine['Part III'] ?? 0)
-  const partIII = partIIIOpts ? computePartIII(partIIIOpts.taxYear, purchases, partIIIOpts.valuations) : null
+  const partIII = !partIIIOpts ? null
+    : 'lotInventory' in partIIIOpts ? lotBasedPartIII(purchases, partIIIOpts.lotInventory)
+    : computePartIII(partIIIOpts.taxYear, purchases, partIIIOpts.valuations)
   const cogs = partIII ? partIII.cogs : purchases
   const grossProfit = netReceipts - cogs
   const grossIncome = grossProfit
@@ -323,18 +351,27 @@ export function buildScheduleCSummaryCSV(
   if (s.partIII) {
     const p = s.partIII
     rows.push([])
-    rows.push(['Part III', `Cost of goods sold — tax year ${p.taxYear}`, ''])
-    rows.push(['35', `Inventory at beginning of year${p.beginningSet ? '' : ' — NOT SET (treated as 0)'}`, money(p.beginningInventory)])
+    if (p.lotBased) {
+      rows.push(['Part III', `Cost of goods sold — ${periodLabel} (inventory valued from your lots at cost)`, ''])
+      rows.push(['35', `Inventory at start${p.lotBased.beginningAsOf ? ` (end of ${p.lotBased.beginningAsOf})` : ' (none: all time)'}`, money(p.beginningInventory)])
+    } else {
+      rows.push(['Part III', `Cost of goods sold — tax year ${p.taxYear}`, ''])
+      rows.push(['35', `Inventory at beginning of year${p.beginningSet ? '' : ' — NOT SET (treated as 0)'}`, money(p.beginningInventory)])
+    }
     rows.push(['36', 'Purchases', money(p.purchases)])
     rows.push(['40', 'Add lines 35 through 39', money(p.line40)])
-    rows.push(['41', `Inventory at end of year${p.endingSet ? '' : ' — NOT SET (treated as 0)'}`, money(p.endingInventory)])
+    rows.push(p.lotBased
+      ? ['41', `Inventory at end (${p.lotBased.endingAsOf})`, money(p.endingInventory)]
+      : ['41', `Inventory at end of year${p.endingSet ? '' : ' — NOT SET (treated as 0)'}`, money(p.endingInventory)])
     rows.push(['42', 'Cost of goods sold (Line 40 − Line 41) → Line 4', money(p.cogs)])
   }
 
   const header = [
     ['Schedule C Summary'],
     ['Period', periodLabel],
-    s.partIII
+    s.partIII?.lotBased
+      ? ['Basis', 'Line 4 = cost of goods SOLD: beginning + purchases − ending, with inventory valued from your lots at cost (management figure; for the tax return export "Last Year", which uses your stored year-end values)']
+      : s.partIII
       ? ['Basis', `Traditional inventory method (§471) — Line 4 = Part III Line 42 (beginning + purchases − ending)${s.partIII.complete ? '' : ' — INCOMPLETE: inventory value(s) not set'}`]
       : ['Basis', 'Purchases only — Line 4 is inventory purchases in the period (Part III inventory values apply to a full tax year; export "Last Year" to include them)'],
     ['Income', `From recorded sales (Sales tab): ${sales.saleCount} sales. Bank deposits from marketplaces are settlements, not income`],

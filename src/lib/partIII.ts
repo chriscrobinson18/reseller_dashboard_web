@@ -33,6 +33,8 @@ export interface PartIII {
   endingEstimated: boolean
   /** Both inventory values are stored: Line 42 is final for filing. */
   complete: boolean
+  /** Set when Lines 35/41 come from lot valuation for an arbitrary period (Dashboard / CSV), not stored year-end values. */
+  lotBased?: { beginningAsOf: string | null; endingAsOf: string }
 }
 
 /**

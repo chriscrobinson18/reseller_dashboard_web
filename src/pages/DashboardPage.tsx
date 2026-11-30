@@ -251,10 +251,22 @@ export default function DashboardPage() {
       && scheduleC[c.value] !== undefined && scheduleC[c.value] !== 0)
     .map(c => ({ label: c.label, value: scheduleC[c.value] ?? 0 }))
 
-  const partIII = allCategories
+  // Part III shows cost of goods SOLD, not purchases (2026-11-30: it listed
+  // only the purchases, so "Part III — COGS" read as every dollar bought).
+  // Beginning + purchases − ending, with the same lot-based inventory as the
+  // KPI card, so its total equals the cost-of-goods-sold KPI. The filed
+  // figure is the full-year Part III card below (stored year-end values).
+  const partIIIPurchases = allCategories
     .filter(c => c.scheduleLine === 'Part III'
       && scheduleC[c.value] !== undefined && scheduleC[c.value] !== 0)
-    .map(c => ({ label: c.label, value: 0 - (scheduleC[c.value] ?? 0) }))
+    .map(c => ({ label: `${c.label} purchased`, value: 0 - (scheduleC[c.value] ?? 0), line: 'Line 36' }))
+  const partIII = periodInventory && (partIIIPurchases.length > 0 || periodInventory.beginning !== 0 || periodInventory.ending !== 0)
+    ? [
+        { label: periodInventory.beginningAsOf ? `Inventory at start (${periodInventory.beginningAsOf})` : 'Inventory at start (all time: none)', value: periodInventory.beginning, line: 'Line 35' },
+        ...partIIIPurchases,
+        { label: `Inventory on hand at end (${periodInventory.endingAsOf})`, value: 0 - periodInventory.ending, line: 'Line 41' },
+      ]
+    : partIIIPurchases
 
   const partII = allCategories
     .filter(c => c.scheduleLine?.startsWith('Line')
@@ -285,9 +297,13 @@ export default function DashboardPage() {
       buildScheduleCSummaryCSV(
         transactions, customs, PERIOD_LABELS[period], salesIncome,
         // Part III applies only to a full tax year (never period-scoped).
+        // Other periods: cost of goods SOLD with lot-based inventory (same as
+        // the KPI card), instead of treating every purchase as sold.
         period === 'last_year' && range.start
           ? { taxYear: Number(range.start.slice(0, 4)), valuations }
-          : undefined,
+          : periodInventory
+            ? { lotInventory: { beginning: periodInventory.beginning, ending: periodInventory.ending, beginningAsOf: periodInventory.beginningAsOf, endingAsOf: periodInventory.endingAsOf } }
+            : undefined,
       ),
     )
   }
@@ -396,7 +412,12 @@ export default function DashboardPage() {
         <div className="bg-white border border-gray-200 rounded-xl p-4 md:p-5 md:overflow-y-auto md:max-h-72">
           <h2 className="text-sm font-semibold text-gray-900 mb-3">Schedule C Breakdown</h2>
           {partI.length > 0 && <ScheduleCSection title="Part I — Income" rows={partI} />}
-          {partIII.length > 0 && <ScheduleCSection title="Part III — COGS" rows={partIII} />}
+          {partIII.length > 0 && (
+            <ScheduleCSection
+              title={periodInventory ? 'Part III — Cost of goods sold' : 'Part III — Purchases (inventory loading…)'}
+              rows={partIII}
+            />
+          )}
           {partII.length > 0 && <ScheduleCSection title="Part II — Expenses" rows={partII} />}
           {partI.length === 0 && partII.length === 0 && partIII.length === 0 && (
             <p className="text-xs text-gray-400">No categorized transactions in this period.</p>
