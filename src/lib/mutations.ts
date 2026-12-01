@@ -1,5 +1,5 @@
 import { supabase } from './supabase'
-import { splitLotCost, basisFromAdjustments, type LotBasis } from './lotCost'
+import { splitLotCost, basisFromAdjustments, distributeCredit, unitCostAfterCredits, type LotBasis } from './lotCost'
 import { ADJUSTMENT_LABELS } from './lotAdjustments'
 import type { Item, InventoryLot, LotAdjustmentType, CSVImportResult, CSVSaleSyncResult, TcgPlayerImportResult, FindOrphansResult, ReviewStatus } from './types'
 import { CATEGORIES } from './categories'
@@ -773,6 +773,212 @@ export async function unlinkLotFromTransaction(lotId: string, transactionId?: st
   if (error) throw error
 }
 
+// ── Purchase credits (price matches, partial refunds where the goods were kept) ──
+// A credit is a refund (positive cost_of_goods transaction) applied to the
+// purchase it came from. It is stored as an inventory_lot_transactions row
+// pointing at the refund; the sign comes from the transaction's amount. The
+// lot's purchase price is then recomputed from its links (charges − credits),
+// so sale profit uses what was really paid. Schedule C is unaffected: the
+// refund already counts as cost of goods in the year it was received.
+// See docs/features/inventory.md#purchase-credits.
+
+interface CreditTx {
+  id: string; date: string; amount: number; merchant: string | null
+  schedule_c_category: string | null; pending?: boolean | null
+  net_zero_pair_id?: string | null; trade_id?: string | null
+}
+
+async function fetchCreditTx(id: string): Promise<CreditTx> {
+  const { data, error } = await supabase
+    .from('transactions')
+    .select('id, date, amount, merchant, schedule_c_category, pending, net_zero_pair_id, trade_id')
+    .eq('id', id)
+    .single()
+  if (error) throw error
+  return { ...data, amount: Number(data.amount) } as CreditTx
+}
+
+/** Every funding link of the given lots, with the linked transaction's signed amount. */
+async function fetchLinksForLots(lotIds: string[]) {
+  if (lotIds.length === 0) return []
+  const { data, error } = await supabase
+    .from('inventory_lot_transactions')
+    .select('id, lot_id, transaction_id, allocated_amount, transactions(amount)')
+    .in('lot_id', lotIds)
+  if (error) throw error
+  return (data ?? []).map(r => {
+    const row = r as unknown as { id: string; lot_id: string; transaction_id: string; allocated_amount: number; transactions: { amount: number } | null }
+    return { ...row, allocatedCents: Math.round(Number(row.allocated_amount) * 100), txAmount: Number(row.transactions?.amount ?? 0) }
+  })
+}
+
+function sumCents(links: Array<{ allocatedCents: number; txAmount: number }>, credits: boolean) {
+  return links.filter(l => (credits ? l.txAmount > 0 : l.txAmount < 0)).reduce((s, l) => s + l.allocatedCents, 0)
+}
+
+/**
+ * Recomputes a lot's purchase price (`initial_unit_cost`) from its funding
+ * links, then folds in capitalized adjustments (grading) for `unit_cost`.
+ * Only called for lots that have, or just lost, a credit: other lots may be
+ * deliberately part-funded (split tender) and keep their entered price.
+ */
+async function recomputeLotPurchaseCost(lotId: string): Promise<LotBasis> {
+  const { data: lot, error } = await supabase
+    .from('inventory_lots').select('id, quantity_purchased').eq('id', lotId).single()
+  if (error) throw error
+  const links = await fetchLinksForLots([lotId])
+  const initial = unitCostAfterCredits(sumCents(links, false), sumCents(links, true), lot.quantity_purchased)
+  const { error: updErr } = await supabase.from('inventory_lots').update({ initial_unit_cost: initial }).eq('id', lotId)
+  if (updErr) throw updErr
+  return recomputeLotBasis(lotId)
+}
+
+export interface PurchaseCreditPlanLot {
+  lotId: string
+  itemName: string
+  quantity: number
+  sold: number
+  oldUnitCost: number
+  newUnitCost: number
+  creditCents: number
+  /** Credit from this same refund already on the lot (re-applying adds to it). */
+  existingCreditCents: number
+}
+
+export interface PurchaseCreditPlan {
+  creditRemaining: number
+  lots: PurchaseCreditPlanLot[]
+}
+
+/**
+ * Works out how a credit would land on a purchase's lots, without writing.
+ * Throws a plain-English error when it can't be applied.
+ */
+export async function planPurchaseCredit(params: {
+  creditTransactionId: string
+  chargeTransactionId: string
+  amount: number
+}): Promise<PurchaseCreditPlan> {
+  const [credit, charge] = await Promise.all([fetchCreditTx(params.creditTransactionId), fetchCreditTx(params.chargeTransactionId)])
+  if (credit.amount <= 0) throw new Error('Only a refund (money coming back) can be applied as a credit')
+  if (credit.schedule_c_category !== 'cost_of_goods') throw new Error('Set the refund\'s category to Cost of Goods first')
+  if (credit.pending) throw new Error('This refund is still pending. Apply it once it posts')
+  if (credit.net_zero_pair_id) throw new Error('This refund is in a net-zero pair (it cancels a charge exactly). Unpair it first if it is really a partial credit')
+  if (credit.trade_id) throw new Error('Trade transactions can\'t be applied as purchase credits')
+  if (charge.amount >= 0 || charge.schedule_c_category !== 'cost_of_goods') throw new Error('Pick a Cost of Goods purchase')
+  if (charge.date > credit.date) throw new Error('The purchase must be on or before the refund date')
+
+  const { data: applied, error: appErr } = await supabase
+    .from('inventory_lot_transactions').select('lot_id, allocated_amount').eq('transaction_id', credit.id)
+  if (appErr) throw appErr
+  const appliedCents = (applied ?? []).reduce((s, r) => s + Math.round(Number(r.allocated_amount) * 100), 0)
+  const remainingCents = Math.round(credit.amount * 100) - appliedCents
+  const amountCents = Math.round(params.amount * 100)
+  if (amountCents > remainingCents) throw new Error(`Only ${(remainingCents / 100).toFixed(2)} of this refund is left to apply`)
+
+  const { data: chargeLinks, error: clErr } = await supabase
+    .from('inventory_lot_transactions')
+    .select('lot_id, allocated_amount, inventory_lots!inner(id, quantity_purchased, quantity_remaining, unit_cost, initial_unit_cost, box_opening_id, deleted_at, items(name))')
+    .eq('transaction_id', charge.id)
+    .is('inventory_lots.deleted_at', null)
+  if (clErr) throw clErr
+  type L = { lot_id: string; allocated_amount: number; inventory_lots: { id: string; quantity_purchased: number; quantity_remaining: number; unit_cost: number; initial_unit_cost: number | null; box_opening_id: string | null; items: { name: string } | null } }
+  // Cards from a breakdown mirror the box's link to its charge; the box lot carries the cost.
+  const lots = ((chargeLinks ?? []) as unknown as L[]).filter(l => !l.inventory_lots.box_opening_id)
+  if (lots.length === 0) throw new Error('This purchase has no inventory lots yet. Add its lots first')
+
+  const lotIds = lots.map(l => l.lot_id)
+  const { data: opened, error: boErr } = await supabase
+    .from('box_openings').select('source_lot_id').in('source_lot_id', lotIds).is('deleted_at', null)
+  if (boErr) throw boErr
+  if ((opened ?? []).length > 0) {
+    throw new Error('A lot from this purchase was broken down into cards, so a credit can\'t be spread to it automatically. Lower the cards\' costs in the breakdown instead')
+  }
+
+  const allLinks = await fetchLinksForLots(lotIds)
+  for (const l of lots) {
+    const mine = allLinks.filter(x => x.lot_id === l.lot_id)
+    const q = l.inventory_lots.quantity_purchased
+    const initialCents = Math.round(Number(l.inventory_lots.initial_unit_cost ?? l.inventory_lots.unit_cost) * 100) * q
+    const fundedCents = sumCents(mine, false) - sumCents(mine, true)
+    if (Math.abs(fundedCents - initialCents) > Math.max(q - 1, 0)) {
+      throw new Error(`"${l.inventory_lots.items?.name ?? 'A lot'}" isn't fully funded by its purchase links (split payment?). Fix its funding before applying a credit`)
+    }
+  }
+
+  const shares = distributeCredit(
+    lots.map(l => ({ lotId: l.lot_id, quantity: l.inventory_lots.quantity_purchased, grossCents: Math.round(Number(l.allocated_amount) * 100) })),
+    amountCents,
+  )
+
+  return {
+    creditRemaining: remainingCents / 100,
+    lots: lots.map((l, i) => {
+      const mine = allLinks.filter(x => x.lot_id === l.lot_id)
+      const q = l.inventory_lots.quantity_purchased
+      const existing = mine.filter(x => x.transaction_id === credit.id).reduce((s, x) => s + x.allocatedCents, 0)
+      return {
+        lotId: l.lot_id,
+        itemName: l.inventory_lots.items?.name ?? 'Item',
+        quantity: q,
+        sold: q - l.inventory_lots.quantity_remaining,
+        oldUnitCost: Number(l.inventory_lots.initial_unit_cost ?? l.inventory_lots.unit_cost),
+        newUnitCost: unitCostAfterCredits(sumCents(mine, false), sumCents(mine, true) + shares[i].creditCents, q),
+        creditCents: shares[i].creditCents,
+        existingCreditCents: existing,
+      }
+    }),
+  }
+}
+
+/** Applies a refund to a purchase's lots as a credit (see planPurchaseCredit). */
+export async function applyPurchaseCredit(params: {
+  creditTransactionId: string
+  chargeTransactionId: string
+  amount: number
+}): Promise<PurchaseCreditPlan> {
+  const plan = await planPurchaseCredit(params)
+  for (const l of plan.lots) {
+    if (l.creditCents === 0) continue
+    await linkLotToTransaction(l.lotId, params.creditTransactionId, (l.existingCreditCents + l.creditCents) / 100)
+    await recomputeLotPurchaseCost(l.lotId)
+  }
+  return plan
+}
+
+/** Takes a refund's credit back off its lots (all of them, or one) and restores their cost. */
+export async function removePurchaseCredit(creditTransactionId: string, lotId?: string) {
+  let q = supabase.from('inventory_lot_transactions').select('lot_id').eq('transaction_id', creditTransactionId)
+  if (lotId) q = q.eq('lot_id', lotId)
+  const { data, error } = await q
+  if (error) throw error
+  for (const { lot_id } of data ?? []) {
+    await unlinkLotFromTransaction(lot_id, creditTransactionId)
+    await recomputeLotPurchaseCost(lot_id)
+  }
+}
+
+/** Purchases a refund could belong to: Cost of Goods charges with lots, up to 180 days before it. */
+export async function fetchCreditCandidateCharges(creditTransactionId: string) {
+  const credit = await fetchCreditTx(creditTransactionId)
+  const from = new Date(new Date(credit.date + 'T12:00:00Z').getTime() - 180 * 86400000).toISOString().slice(0, 10)
+  const { data, error } = await supabase
+    .from('transactions')
+    .select('id, date, amount, merchant, inventory_lot_transactions(count)')
+    .eq('schedule_c_category', 'cost_of_goods')
+    .lt('amount', 0)
+    .gte('date', from)
+    .lte('date', credit.date)
+    .order('date', { ascending: false })
+    .limit(500)
+  if (error) throw error
+  const merchant = (credit.merchant ?? '').trim().toLowerCase()
+  return ((data ?? []) as unknown as Array<{ id: string; date: string; amount: number; merchant: string | null; inventory_lot_transactions: Array<{ count: number }> }>)
+    .filter(t => (t.inventory_lot_transactions?.[0]?.count ?? 0) > 0)
+    .map(t => ({ id: t.id, date: t.date, amount: Number(t.amount), merchant: t.merchant, sameMerchant: !!merchant && (t.merchant ?? '').trim().toLowerCase() === merchant }))
+    .sort((a, b) => Number(b.sameMerchant) - Number(a.sameMerchant))
+}
+
 /**
  * Fetches non-deleted lots funded by a transaction, each carrying the amount
  * this particular transaction contributed (`allocated_amount`) — which for a
@@ -780,10 +986,10 @@ export async function unlinkLotFromTransaction(lotId: string, transactionId?: st
  */
 export async function fetchLotsForTransaction(
   transactionId: string,
-): Promise<(InventoryLot & { items?: { name: string } | null; allocated_amount: number; link_id: string })[]> {
+): Promise<(InventoryLot & { items?: { name: string } | null; allocated_amount: number; link_id: string; credit_amount: number })[]> {
   const { data, error } = await supabase
     .from('inventory_lot_transactions')
-    .select('id, allocated_amount, inventory_lots!inner(*, items(name))')
+    .select('id, allocated_amount, inventory_lots!inner(*, items(name), inventory_lot_transactions(allocated_amount, transactions(amount)))')
     .eq('transaction_id', transactionId)
     .is('inventory_lots.deleted_at', null)
     .order('created_at', { ascending: true })
@@ -793,9 +999,18 @@ export async function fetchLotsForTransaction(
     const r = row as unknown as {
       id: string
       allocated_amount: number
-      inventory_lots: InventoryLot & { items?: { name: string } | null }
+      inventory_lots: Omit<InventoryLot, 'inventory_lot_transactions'> & {
+        items?: { name: string } | null
+        inventory_lot_transactions?: Array<{ allocated_amount: number; transactions: { amount: number } | null }>
+      }
     }
-    return { ...r.inventory_lots, allocated_amount: Number(r.allocated_amount), link_id: r.id }
+    // Purchase credits on the lot (links to refunds, i.e. positive transactions).
+    const credit_amount = (r.inventory_lots.inventory_lot_transactions ?? [])
+      .filter(l => Number(l.transactions?.amount ?? 0) > 0)
+      .reduce((sum, l) => sum + Number(l.allocated_amount), 0)
+    const { inventory_lot_transactions: _links, ...lot } = r.inventory_lots
+    void _links
+    return { ...lot, allocated_amount: Number(r.allocated_amount), link_id: r.id, credit_amount }
   })
 }
 

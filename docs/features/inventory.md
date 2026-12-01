@@ -150,6 +150,26 @@ Basis: $35.00
 
 Each adjustment row can be removed individually; deleting the lot cascades a soft-delete to its adjustments but **keeps** their transactions — the fee was really paid, so the deduction stands (same reasoning as `deleteSale`).
 
+## Purchase credits
+
+*Added 2026-12-01.* A **purchase credit** is a refund that lowers what you paid for goods you **kept**: a price match, a partial refund for a damaged item you kept, a rebate. Tax-wise it is a purchase allowance, so it reduces the cost of those goods (Treas. Reg. §1.471-3(b): inventory cost is the invoice price less trade or other discounts). **Returned units are different:** they leave inventory, so reduce the lot's quantity (or delete the lot) instead.
+
+**How to use it:** open the refund in Expenses (a positive `cost_of_goods` row). The **Purchase credit** section (`PurchaseCreditSection`) lists the Cost of Goods purchases with lots from the 180 days before it, same merchant first. Pick the purchase and the amount; a preview shows each lot's old and new cost per unit and warns when units have already sold. **Apply credit** writes it.
+
+**What it stores:** one `inventory_lot_transactions` row per affected lot, pointing at the refund. `allocated_amount` stays a magnitude; the sign comes from the linked transaction (charges `amount < 0` fund the lot, refunds `amount > 0` reduce it). The lot's `initial_unit_cost` is recomputed from its links, `(Σ charges − Σ credits) / quantity` (`unitCostAfterCredits`), and `recomputeLotBasis` folds grading adjustments back in for `unit_cost`. Recomputing from the links (never subtracting a delta) means apply/remove round-trips land on the original price.
+
+**Splitting across lots:** `distributeCredit` (`src/lib/lotCost.ts`) splits the credit across the purchase's lots in proportion to what the charge paid for each, in whole cents, and then moves cents so every lot lands on an exact per-unit price where possible. Example: $100.00 for 3 units (tier lots 2 × $33.33, 1 × $33.34) with a $20.01 credit → 2 × $26.66 + 1 × $26.67 = $79.99. A single multi-unit lot whose net doesn't divide evenly rounds its unit price by under a cent (same tolerance as `basisFromAdjustments`).
+
+**Guards** (`planPurchaseCredit`): the refund must be posted (not pending), Cost of Goods, not in a net-zero pair and not a trade row; the purchase must be a Cost of Goods charge on or before the refund date, with lots; the credit can't exceed what's left of the refund or what the lots cost; every lot must be fully funded by its links (a part-funded split-tender lot is refused: fix its funding first). Lots from a breakdown are refused: lower the cards' costs in the breakdown instead.
+
+**Effects:**
+- **Sale profit:** sales read the lot's `unit_cost`, so every sale from those lots (including ones already sold) shows profit against the net cost.
+- **Schedule C: unchanged.** The charge and the refund are both `cost_of_goods` transactions, so purchases are already net of the credit in the year the refund arrived. Part III's lot-based ending-inventory estimate uses the lower `unit_cost`, which matches.
+- **Reconciliation:** the charge stays fully allocated (gross), and its lot rows show "price adj. −$X". The refund shows "Applied $X of $Y". `LotTransactionSlideOver` nets credits out of "Funded" and shows them as non-editable "−$X" rows; removing one (×) calls `removePurchaseCredit`, which restores the cost.
+- **Worklist:** Expenses → Inventory filter → **"Refunds not applied to a purchase"** lists Cost of Goods refunds (not net-zero paired, not trades) whose applied credit is less than the refund. Refunds for returned units also show there until their lots are reduced.
+
+**Caveats:** if the refund transaction is ever deleted (a Plaid pending→posted swap replaces the row), its links cascade away and the lot keeps the lowered cost with nothing funding the difference; `LotTransactionSlideOver` then shows the lot as over-funded. Re-apply the credit from the posted refund. No migration was needed (the `allocated_amount >= 0` check still holds; the iOS primary-link mirror keeps pointing at the oldest link, the charge).
+
 ## Opening a box (UI: "Breakdown Inventory")
 
 A **"Breakdown Inventory"** button next to "Record Trade" in the page header opens `OpenBoxModal` (`src/components/modals/OpenBoxModal.tsx` — component/file/mutation names kept as-is; only the user-facing label changed). One item **already sitting in inventory** splits into a lot per resulting card — parting out a sealed box or a bundle of singles works the same way.

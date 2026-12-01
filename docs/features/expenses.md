@@ -84,7 +84,7 @@ Before this runs, `classifySettlement` marks incoming deposits as `record_type =
 - Notes field autosaves on blur if changed (`notesMutation`), not on every keystroke.
 - The detail-pane category dropdown is the same shared `CategoryDropdown` component as the list view, just absolutely positioned relative to the button instead of viewport-fixed.
 - Badges shown: `Settlement` (record_type), `Net Zero Pair` (net_zero_pair_id set), `Sale Linked` (related_sale_id or csv_import).
-- **Inventory filter** (added 2026-11-12): "Cost of goods without lots" shows `cost_of_goods` purchases (negative, not net-zero paired, not trade legs) with no `inventory_lot_transactions` link; "partly linked" shows those whose linked `allocated_amount` is less than the charge. Counts appear in the options. Allocations are fetched paged under the `['items', 'lot-allocations']` query key, so any lot link or unlink refreshes it.
+- **Inventory filter** (added 2026-11-12): "Cost of goods without lots" shows `cost_of_goods` purchases (negative, not net-zero paired, not trade legs) with no `inventory_lot_transactions` link; "partly linked" shows those whose linked `allocated_amount` is less than the charge; "Refunds not applied to a purchase" (2026-12-01) shows Cost of Goods refunds not yet applied as [purchase credits](inventory.md#purchase-credits). Counts appear in the options. Allocations are fetched paged under the `['items', 'lot-allocations']` query key, so any lot link or unlink refreshes it.
 - **Unpair** (added 2026-11-12): the `Net Zero Pair` badge has an Unpair action (with a confirm dialog). It calls `unpairNetZero(pairId)` in `mutations.ts`, which clears `net_zero_pair_id` on **every** row carrying that pair id, so it also fixes an orphaned half-pair whose partner was deleted. Both rows then count toward totals again; categories are unchanged.
 - **When `schedule_c_category === 'cost_of_goods'`**, renders `TransactionInventorySection` — lets the user link this purchase transaction to one or more `inventory_lots` (see Inventory doc). This is the only place lot↔transaction linking happens outside the Inventory page's "Add Lot" flow.
 - Delete (`deleteTransaction`) is a hard delete with a confirm dialog; copy explicitly warns "inventory lots linked to it will be unlinked but kept" (FK `ON DELETE SET NULL`).
@@ -112,6 +112,8 @@ Pairs a charge with the transaction that cancels it exactly (a full refund, or a
 - **Inventory:** pairing does not touch lots. If the refunded charge funded an inventory lot, unlink or delete that lot as well (Inventory page), or the goods stay on hand at cost.
 
 ### Partial refunds / restocking fees
+
+**Kept the goods** (price match, partial refund for damage, rebate)? Apply the refund to its purchase as a [purchase credit](inventory.md#purchase-credits): the lot costs drop and sale profit is right. The steps below are for goods that were **returned**.
 
 A return refunded minus a restocking fee does not cancel exactly, so it is not a net-zero pair. Book it as follows:
 

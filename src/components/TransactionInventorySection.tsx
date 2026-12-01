@@ -138,11 +138,14 @@ export default function TransactionInventorySection({ transactionId, transaction
                 <div className="text-xs font-medium text-gray-900 truncate">{lot.items?.name ?? 'Item'}</div>
                 <div className="text-xs text-gray-400">
                   {lot.quantity_purchased} × {formatUSD(lot.unit_cost)} · {lot.quantity_remaining} left
+                  {lot.credit_amount > 0 && (
+                    <span className="text-green-700"> · price adj. −{formatUSD(lot.credit_amount)}</span>
+                  )}
                 </div>
               </div>
               <div className="text-xs font-medium tabular-nums text-gray-700 text-right">
                 {formatUSD(Number(lot.allocated_amount))}
-                {Math.abs(Number(lot.allocated_amount) - lot.quantity_purchased * lot.unit_cost) >= 0.01 && (
+                {Math.abs(Number(lot.allocated_amount) - lot.credit_amount - lot.quantity_purchased * lot.unit_cost) >= 0.01 && (
                   <div className="text-[10px] font-normal text-gray-400">
                     of {formatUSD(lot.quantity_purchased * lot.unit_cost)} lot
                   </div>

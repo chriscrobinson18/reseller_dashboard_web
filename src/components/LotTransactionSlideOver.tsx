@@ -12,6 +12,7 @@ import {
   unlinkLotFromTransaction,
   updateLotTransactionAmount,
   setLotPurchaseDate,
+  removePurchaseCredit,
 } from '../lib/mutations'
 import { formatUSD, formatDate } from '../lib/utils'
 import type { InventoryLot, Transaction } from '../lib/types'
@@ -44,7 +45,10 @@ export default function LotTransactionSlideOver({ lot, itemName, onClose }: Prop
   const { data: candidates = [], isLoading: candLoading } = useLotLinkCandidates(!!lot && picking)
 
   const lotTotal = lot ? lot.quantity_purchased * lot.unit_cost : 0
-  const funded = links.reduce((s, l) => s + Number(l.allocated_amount), 0)
+  // A link to a refund (positive transaction) is a purchase credit: it lowers
+  // the lot's cost rather than funding it (docs/features/inventory.md#purchase-credits).
+  const isCreditLink = (transactionId: string) => (linkedTxs.find(t => t.id === transactionId)?.amount ?? -1) > 0
+  const funded = links.reduce((s, l) => s + (isCreditLink(l.transaction_id) ? -1 : 1) * Number(l.allocated_amount), 0)
   const unfunded = lotTotal - funded
   const fullyFunded = Math.abs(unfunded) < 0.01
 
@@ -88,7 +92,10 @@ export default function LotTransactionSlideOver({ lot, itemName, onClose }: Prop
   })
 
   const unlink = useMutation({
-    mutationFn: (transactionId: string) => unlinkLotFromTransaction(lot!.id, transactionId),
+    // Removing a credit must also restore the lot's cost, not just drop the link.
+    mutationFn: (transactionId: string) => isCreditLink(transactionId)
+      ? removePurchaseCredit(transactionId, lot!.id)
+      : unlinkLotFromTransaction(lot!.id, transactionId),
     onSuccess: () => { invalidate(); setError(null) },
     onError: (e: Error) => setError(e.message),
   })
@@ -152,6 +159,7 @@ export default function LotTransactionSlideOver({ lot, itemName, onClose }: Prop
                 {links.map(l => {
                   const t = linkedTxs.find(x => x.id === l.transaction_id)
                   const editing = editingLinkId === l.id
+                  const credit = isCreditLink(l.transaction_id)
                   return (
                     <div key={l.id} className="border border-gray-100 rounded-lg px-2.5 py-2">
                       <div className="flex items-start justify-between gap-2">
@@ -174,7 +182,11 @@ export default function LotTransactionSlideOver({ lot, itemName, onClose }: Prop
                         </div>
 
                         <div className="flex items-center gap-1 shrink-0">
-                          {editing ? (
+                          {credit ? (
+                            <span className="text-xs font-semibold tabular-nums text-green-700" title="Price adjustment: edit it from the refund">
+                              −{formatUSD(Number(l.allocated_amount))}
+                            </span>
+                          ) : editing ? (
                             <>
                               <input
                                 autoFocus

@@ -94,3 +94,91 @@ export function basisFromAdjustments(
     totalBasis: totalCents / 100,
   }
 }
+
+// ── Purchase credits (price matches, partial refunds, rebates) ───────────────
+//
+// A purchase credit is a refund that lowers what was paid for goods that were
+// KEPT: a price match, a partial refund for a damaged item, a mail-in rebate.
+// It is a purchase allowance, so it reduces the cost of those goods
+// (Treas. Reg. §1.471-3(b): cost is the invoice price less discounts and
+// allowances). Returned units are different: they leave inventory, so they
+// reduce the lot's quantity instead of its cost.
+//
+// The credit is stored as an `inventory_lot_transactions` row pointing at the
+// refund (a positive transaction). The link's `allocated_amount` stays a
+// magnitude; the sign comes from the transaction: charges (amount < 0) fund
+// the lot, credits (amount > 0) reduce it.
+
+/** A lot's net purchase cost from its funding links: charges minus credits. */
+export function netLotFunding(links: Array<{ allocatedAmount: number; transactionAmount: number }>): number {
+  const cents = links.reduce((s, l) => {
+    const c = Math.round(l.allocatedAmount * 100)
+    return l.transactionAmount > 0 ? s - c : s + c
+  }, 0)
+  return cents / 100
+}
+
+export interface CreditShare {
+  lotId: string
+  /** Whole cents of the credit assigned to this lot. */
+  creditCents: number
+}
+
+/**
+ * Splits a credit across one purchase's lots so the shares sum to the credit
+ * exactly, in whole cents.
+ *
+ * Shares are proportional to what the purchase paid for each lot (largest
+ * remainder). A lot's `unit_cost` is one 2dp price, so a lot of N units can
+ * only hold a total divisible by N. A second pass moves cents onto
+ * single-unit lots (or any lot that then divides evenly) so every lot lands on
+ * an exact per-unit price where the purchase allows it. When it doesn't (a
+ * single multi-unit lot), the per-unit price rounds by under a cent, the same
+ * tolerance `basisFromAdjustments` documents.
+ *
+ * Throws when the credit exceeds what the lots cost.
+ */
+export function distributeCredit(
+  lots: Array<{ lotId: string; quantity: number; grossCents: number }>,
+  creditCents: number,
+): CreditShare[] {
+  const credit = Math.round(creditCents)
+  if (lots.length === 0) throw new Error('This purchase has no inventory lots to apply the credit to')
+  if (credit <= 0) throw new Error('Credit must be greater than $0.00')
+  const gross = lots.reduce((s, l) => s + l.grossCents, 0)
+  if (credit > gross) throw new Error('Credit is larger than what these lots cost')
+
+  // 1. Proportional, largest remainder.
+  const raw = lots.map(l => (credit * l.grossCents) / gross)
+  const shares = raw.map(Math.floor)
+  let left = credit - shares.reduce((s, c) => s + c, 0)
+  const order = raw.map((r, i) => ({ i, frac: r - Math.floor(r) })).sort((a, b) => b.frac - a.frac)
+  for (let k = 0; left > 0; k = (k + 1) % order.length) {
+    const i = order[k].i
+    if (shares[i] < lots[i].grossCents) { shares[i]++; left-- }
+  }
+
+  // 2. Make each lot's net divisible by its quantity where another lot can absorb the cents.
+  const net = (i: number) => lots[i].grossCents - shares[i]
+  for (let i = 0; i < lots.length; i++) {
+    const r = net(i) % lots[i].quantity
+    if (r === 0) continue
+    // Give lot i r more cents of credit, take r cents back from a lot j that stays exact.
+    const j = lots.findIndex((l, k) => k !== i && shares[k] >= r && (net(k) + r) % l.quantity === 0)
+    if (j >= 0 && shares[i] + r <= lots[i].grossCents) {
+      shares[i] += r
+      shares[j] -= r
+    }
+  }
+
+  return lots.map((l, i) => ({ lotId: l.lotId, creditCents: shares[i] }))
+}
+
+/**
+ * Per-unit purchase price after credits — what `initial_unit_cost` stores.
+ * Rounded to the cent; exact whenever the net divides evenly (see distributeCredit).
+ */
+export function unitCostAfterCredits(grossCents: number, creditCents: number, quantity: number): number {
+  if (!Number.isFinite(quantity) || quantity <= 0) return 0
+  return Math.round((grossCents - creditCents) / quantity) / 100
+}

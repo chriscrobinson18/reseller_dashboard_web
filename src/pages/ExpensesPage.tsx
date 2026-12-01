@@ -16,6 +16,7 @@ import ConfirmDialog from '../components/ConfirmDialog'
 import AddTransactionModal from '../components/modals/AddTransactionModal'
 import ManageCategoriesModal from '../components/modals/ManageCategoriesModal'
 import TransactionInventorySection from '../components/TransactionInventorySection'
+import PurchaseCreditSection from '../components/PurchaseCreditSection'
 import ReceiptSection from '../components/ReceiptSection'
 import { Field, inputCls } from '../components/Modal'
 import TradeDetailSlideOver from '../components/TradeDetailSlideOver'
@@ -480,12 +481,20 @@ function TransactionDetail({ tx, onClose, onOpenTrade, onManage }: { tx: Transac
         </div>
       )}
 
-      {/* Cost of Goods → inventory linking */}
-      {tx.schedule_c_category === 'cost_of_goods' && (
+      {/* Cost of Goods → inventory linking (purchases) or purchase credit (refunds) */}
+      {tx.schedule_c_category === 'cost_of_goods' && tx.amount < 0 && (
         <TransactionInventorySection
           transactionId={tx.id}
           transactionTotal={Math.abs(tx.amount)}
           transactionDate={tx.date}
+        />
+      )}
+      {tx.schedule_c_category === 'cost_of_goods' && tx.amount > 0 && !tx.trade_id && (
+        <PurchaseCreditSection
+          transactionId={tx.id}
+          amount={tx.amount}
+          pending={!!tx.pending}
+          netZeroPaired={!!tx.net_zero_pair_id}
         />
       )}
 
@@ -552,7 +561,7 @@ export default function ExpensesPage() {
   const [accountFilter, setAccountFilter] = useState<string | null>(null)
   // Cost-of-goods purchases vs inventory lots (2026-11-12): flags purchases
   // that have no lot linked, or lots covering less than the charge.
-  const [lotFilter, setLotFilter] = useState<'all' | 'unlinked' | 'partial'>('all')
+  const [lotFilter, setLotFilter] = useState<'all' | 'unlinked' | 'partial' | 'credit'>('all')
   const [reviewFilter, setReviewFilter] = useState<'all' | 'none' | 'ai_reviewed' | 'owner_reviewed'>('all')
   // Hold only the id, never a snapshot: the detail panel must re-render from
   // freshly-fetched data after a category/notes/field edit, otherwise it keeps
@@ -657,10 +666,15 @@ export default function ExpensesPage() {
   }, [transactions])
 
   const lotStatus = useMemo(() => {
-    const status = new Map<string, 'unlinked' | 'partial'>()
+    const status = new Map<string, 'unlinked' | 'partial' | 'credit'>()
     if (!lotAlloc) return status
     for (const t of transactions) {
-      if (t.schedule_c_category !== 'cost_of_goods' || t.amount >= 0 || t.net_zero_pair_id || t.trade_id) continue
+      if (t.schedule_c_category !== 'cost_of_goods' || t.net_zero_pair_id || t.trade_id) continue
+      if (t.amount > 0) {
+        // A Cost of Goods refund not (fully) applied to a purchase as a credit.
+        if (Math.round((lotAlloc.get(t.id) ?? 0) * 100) < Math.round(t.amount * 100)) status.set(t.id, 'credit')
+        continue
+      }
       const alloc = lotAlloc.get(t.id) ?? 0
       if (alloc === 0) status.set(t.id, 'unlinked')
       else if (Math.round(alloc * 100) < Math.round(-t.amount * 100)) status.set(t.id, 'partial')
@@ -668,9 +682,9 @@ export default function ExpensesPage() {
     return status
   }, [transactions, lotAlloc])
   const lotCounts = useMemo(() => {
-    let unlinked = 0, partial = 0
-    for (const v of lotStatus.values()) { if (v === 'unlinked') unlinked++; else partial++ }
-    return { unlinked, partial }
+    let unlinked = 0, partial = 0, credit = 0
+    for (const v of lotStatus.values()) { if (v === 'unlinked') unlinked++; else if (v === 'partial') partial++; else credit++ }
+    return { unlinked, partial, credit }
   }, [lotStatus])
 
   const reviewCounts = useMemo(() => {
@@ -923,7 +937,7 @@ export default function ExpensesPage() {
             </select>
             <select
               value={lotFilter}
-              onChange={e => setLotFilter(e.target.value as 'all' | 'unlinked' | 'partial')}
+              onChange={e => setLotFilter(e.target.value as 'all' | 'unlinked' | 'partial' | 'credit')}
               disabled={!lotAlloc}
               aria-label="Inventory lots"
               className="min-w-0 border border-gray-200 rounded-lg px-2 py-1.5 text-sm text-gray-700 bg-white focus:outline-none focus:ring-2 focus:ring-gray-900 disabled:opacity-50"
@@ -931,6 +945,7 @@ export default function ExpensesPage() {
               <option value="all">All inventory</option>
               <option value="unlinked">Cost of goods without lots ({lotCounts.unlinked})</option>
               <option value="partial">Cost of goods partly linked ({lotCounts.partial})</option>
+              <option value="credit">Refunds not applied to a purchase ({lotCounts.credit})</option>
             </select>
             <select
               value={reviewFilter}
