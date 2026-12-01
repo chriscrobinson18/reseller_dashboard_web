@@ -64,19 +64,13 @@ Import pitfalls fixed 2026-11-13 (see the parser header): rows with Transaction 
 
 - **Auction house / grading company** payouts (e.g. `goldin`, `psa` in `SALE_PLATFORMS`): record the sale with that platform so it matches its deposit.
 
-## PayPal statement import (2026-12-01)
+## PayPal Credit (2026-12-01)
 
-PayPal monthly statements (PDF) for 2025 and 2026 were imported as ledger rows: `platform = 'paypal'`, `csv_transaction_id = 'paypal_<PayPal ID>'` (fee rows `…_fee`), so a re-import adds nothing twice. Only the "PayPal account" section of each statement is read, because the "PayPal Balance account" section repeats the same IDs. When the PDF wraps a date, the year's last digit falls onto the next line; the parser rejoins it.
+PayPal Credit is a credit account the bank feed doesn't cover. Its **purchases** are recorded from the PayPal monthly statements: the purchases funded by "PayPal Credit". They're `source = 'manual'`, `platform = 'paypal'`, `account_display` "PayPal Credit (not in bank feed)", `csv_transaction_id = 'paypal_<PayPal ID>'` (re-import safe), categorized as business (cost of goods / shipping) and AI-reviewed, so the owner re-marks any personal ones. Date them by the purchase date, which is when the cost is incurred, not when the credit is paid.
 
-- **Tax-neutral ledger rows** (`source = 'csv_import'`, excluded from Schedule C, hidden in Expenses unless **Sale rows** is on; search "paypal"):
-  - payments received → `payout`: Phase 3 turns the real sales into Sales-tab sales, with payment method PayPal and the PayPal fee on the sale;
-  - refunds sent → `payout` (negative);
-  - PayPal fees → `commissions_fees`;
-  - withdrawals to the bank, PayPal Credit payments and card funding → `transfer`;
-  - purchases paid by card or bank → uncategorized (already counted from that feed);
-  - Mass Pay receipts → uncategorized (owner decides).
-- **Costs not in any bank or card feed** (purchases on PayPal Credit or from the PayPal balance, and an instant-transfer fee): `source = 'manual'`, **uncategorized**, `account_display` "PayPal Credit / PayPal balance (not in bank feed)". They were AI-categorized on 2026-12-01: purchases → cost of goods, labels → shipping, the transfer fee → fees. The owner re-marks any personal ones. Mass Pay receipts were moved to manual rows, because they were never in a bank feed: cash-back → Credit Card Rewards, shipping-insurance claims → Payout / Income, an unidentified payer → Personal.
-- The tie-out is unaffected: its deposit and ledger queries exclude statement rows and only reconcile eBay and Amazon.
+- **Payments to PayPal Credit** from the bank (merchant "PAYPAL INST XFER…" / "ORIG CO NAME:PAYPAL…") are **transfers**, never cost of goods. The purchases are already counted.
+- **Nothing else from the PayPal account statements is imported.** Received payments and withdrawals pass through to the bank, which the feed covers (settlement / transfer). Card- or bank-funded purchases are in those feeds. (The full statement import made earlier on 2026-12-01 was trimmed back to the PayPal Credit purchases at the owner's request.)
+- Only the "PayPal account" section of each statement is read (the "Balance account" section repeats IDs). Wrapped dates (the year's last digit on the next line) are rejoined.
 
 ## Manual entries for money outside the bank feed
 
