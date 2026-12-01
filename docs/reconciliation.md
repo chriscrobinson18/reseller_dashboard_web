@@ -75,7 +75,7 @@ PayPal monthly statements (PDF) for 2025 and 2026 were imported as ledger rows: 
   - withdrawals to the bank, PayPal Credit payments and card funding → `transfer`;
   - purchases paid by card or bank → uncategorized (already counted from that feed);
   - Mass Pay receipts → uncategorized (owner decides).
-- **Costs not in any bank or card feed** (purchases on PayPal Credit or from the PayPal balance, and an instant-transfer fee): `source = 'manual'`, **uncategorized**, `account_display` "PayPal Credit / PayPal balance (not in bank feed)". They count only once the owner categorizes them as business; some are personal.
+- **Costs not in any bank or card feed** (purchases on PayPal Credit or from the PayPal balance, and an instant-transfer fee): `source = 'manual'`, **uncategorized**, `account_display` "PayPal Credit / PayPal balance (not in bank feed)". They were AI-categorized on 2026-12-01: purchases → cost of goods, labels → shipping, the transfer fee → fees. The owner re-marks any personal ones. Mass Pay receipts were moved to manual rows, because they were never in a bank feed: cash-back → Credit Card Rewards, shipping-insurance claims → Payout / Income, an unidentified payer → Personal.
 - The tie-out is unaffected: its deposit and ledger queries exclude statement rows and only reconcile eBay and Amazon.
 
 ## Manual entries for money outside the bank feed
