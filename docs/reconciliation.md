@@ -66,11 +66,10 @@ Import pitfalls fixed 2026-11-13 (see the parser header): rows with Transaction 
 
 ## PayPal Credit (2026-12-01)
 
-PayPal Credit is a credit account the bank feed doesn't cover. Its **purchases** are recorded from the PayPal monthly statements: the purchases funded by "PayPal Credit". They're `source = 'manual'`, `platform = 'paypal'`, `account_display` "PayPal Credit (not in bank feed)", `csv_transaction_id = 'paypal_<PayPal ID>'` (re-import safe), categorized as business (cost of goods / shipping) and AI-reviewed, so the owner re-marks any personal ones. Date them by the purchase date, which is when the cost is incurred, not when the credit is paid.
+PayPal Credit is a credit account the bank feed doesn't cover. The owner records its **purchases** by hand: date them by the purchase date (when the cost is incurred, not when the credit is paid), with `account_display` "PayPal Credit (not in bank feed)". The PayPal monthly statements show them as purchases "funded by PayPal Credit". The rest of the PayPal account passes through to the bank, which the feed covers, so it isn't recorded.
 
-- **Payments to PayPal Credit** from the bank (merchant "PAYPAL INST XFER…" / "ORIG CO NAME:PAYPAL…") are **transfers**, never cost of goods. The purchases are already counted.
-- **Nothing else from the PayPal account statements is imported.** Received payments and withdrawals pass through to the bank, which the feed covers (settlement / transfer). Card- or bank-funded purchases are in those feeds. (The full statement import made earlier on 2026-12-01 was trimmed back to the PayPal Credit purchases at the owner's request.)
-- Only the "PayPal account" section of each statement is read (the "Balance account" section repeats IDs). Wrapped dates (the year's last digit on the next line) are rejoined.
+- **Payments to PayPal Credit** from the bank ("PAYPAL INST XFER…" / "ORIG CO NAME:PAYPAL…") must be **transfers** once the purchases are recorded, or the spending counts twice. Open item: see TASKS.md.
+- (An assistant import of the 2025–2026 statements on 2026-12-01 was fully removed the same day at the owner's request.)
 
 ## Manual entries for money outside the bank feed
 

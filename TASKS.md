@@ -90,7 +90,8 @@ Web is the primary client; it shares one Supabase project/schema with the iOS ap
 
 ## 🔵 P5 — Future / deferred
 
-- [ ] **Venmo / Cash App statement import** (would speed up Phases 2–3). PayPal Credit purchases 2025–2026 recorded 2026-12-01 (reconciliation.md "PayPal Credit"); still to do: give those inventory purchases their lots, and check older PayPal Credit statements (payments in early 2025 paid off a balance from earlier purchases).
+- [ ] **Venmo / Cash App statement import** (would speed up Phases 2–3).
+- [ ] **PayPal Credit (owner, by hand):** record its 2025–2026 purchases (reconciliation.md "PayPal Credit"). Then decide the five Jan–May 2025 bank payments to PayPal Credit that are tagged cost of goods: once the purchases are recorded they should be transfers, or 2025 counts the spending twice. Most early-2025 payments paid off a balance from earlier purchases.
 - [ ] **Bank CSV import** for institutions not on Plaid (and closed accounts' statements)
 - [ ] **Amazon / eBay API integration** (Amazon's developer fee; eBay is free — activate first when scaling)
 - [ ] **Multi-user / shared business**
