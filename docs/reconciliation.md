@@ -64,6 +64,20 @@ Import pitfalls fixed 2026-11-13 (see the parser header): rows with Transaction 
 
 - **Auction house / grading company** payouts (e.g. `goldin`, `psa` in `SALE_PLATFORMS`): record the sale with that platform so it matches its deposit.
 
+## PayPal statement import (2026-12-01)
+
+PayPal monthly statements (PDF) for 2025 and 2026 were imported as ledger rows: `platform = 'paypal'`, `csv_transaction_id = 'paypal_<PayPal ID>'` (fee rows `…_fee`), so a re-import adds nothing twice. Only the "PayPal account" section of each statement is read, because the "PayPal Balance account" section repeats the same IDs. When the PDF wraps a date, the year's last digit falls onto the next line; the parser rejoins it.
+
+- **Tax-neutral ledger rows** (`source = 'csv_import'`, excluded from Schedule C, hidden in Expenses unless **Sale rows** is on; search "paypal"):
+  - payments received → `payout`: Phase 3 turns the real sales into Sales-tab sales, with payment method PayPal and the PayPal fee on the sale;
+  - refunds sent → `payout` (negative);
+  - PayPal fees → `commissions_fees`;
+  - withdrawals to the bank, PayPal Credit payments and card funding → `transfer`;
+  - purchases paid by card or bank → uncategorized (already counted from that feed);
+  - Mass Pay receipts → uncategorized (owner decides).
+- **Costs not in any bank or card feed** (purchases on PayPal Credit or from the PayPal balance, and an instant-transfer fee): `source = 'manual'`, **uncategorized**, `account_display` "PayPal Credit / PayPal balance (not in bank feed)". They count only once the owner categorizes them as business; some are personal.
+- The tie-out is unaffected: its deposit and ledger queries exclude statement rows and only reconcile eBay and Amazon.
+
 ## Manual entries for money outside the bank feed
 
 Some money lands in accounts the app doesn't sync (a closed account, an account that was never linked, a card whose sync is off). Conventions:

@@ -90,7 +90,7 @@ Web is the primary client; it shares one Supabase project/schema with the iOS ap
 
 ## 🔵 P5 — Future / deferred
 
-- [ ] **PayPal / Venmo / Cash App statement import** (would speed up Phases 2–3)
+- [ ] **Venmo / Cash App statement import** (would speed up Phases 2–3). PayPal 2025–2026 imported 2026-12-01; categorize its 8 uncategorized not-in-feed costs (business or personal), and record the PayPal payments that were sales (Phase 3).
 - [ ] **Bank CSV import** for institutions not on Plaid (and closed accounts' statements)
 - [ ] **Amazon / eBay API integration** (Amazon's developer fee; eBay is free — activate first when scaling)
 - [ ] **Multi-user / shared business**
