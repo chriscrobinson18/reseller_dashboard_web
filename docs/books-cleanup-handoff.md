@@ -93,6 +93,7 @@ Counts only; backups of every change were kept privately.
 - **2026-12-02** — Data (counts only; backups kept privately): a store-credit refund booked as two manual rows (2025 credit issued, applied as a full return closing one lot; 2026 credit spent, funding two lots at their true cost); two storage-auction units set up as funded lots (two manual rows: a cash payment and a mover); four identical retailer orders recorded (one bank charge plus three PayPal Credit purchases added as manual rows), with lots for the item and its free gift set, and their eight 2025 sales linked (0 left on hand); one January 2025 PayPal Credit purchase added with its lot (its sale is still to be recorded).
 
 - **2026-12-02** — Stage 1 (2025 expense categories), owner-approved, counts only: 5 personal rows → cost of goods (vinyl bought for resale; all units sold on Amazon in 2025); 2 Memberships rows → cost of goods (store purchases of items sold on eBay); 2 tax-software rows Taxes & Licenses → Legal & Professional; 1 settlement row → personal (owner: personal payment). An Amazon card charge covering a negative seller balance was confirmed as `settlement` (same rule as eBay; the owner re-tagged it). Re-queried totals reconciled per category.
+- **2026-12-02** — Lots for the 5 re-tagged vinyl charges (one new item, 5 lots of 2 units, each charge funded to the cent from its order email) and the item's 10 Amazon 2025 sales linked oldest-first (0 units left, every sale `ok`). Cost of the linked units equals the charges.
 
 ## Next
 
