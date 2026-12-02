@@ -58,6 +58,8 @@ function chunk<T>(xs: T[], n: number): T[][] {
   return out
 }
 
+const EMPTY_SALES: { sales: Sale[]; netPayoutBySale: Record<string, number> } = { sales: [], netPayoutBySale: {} }
+
 async function fetchSales(start: string | null, end: string | null, narrow?: { id?: string; bundleId?: string }): Promise<{
   sales: Sale[]
   netPayoutBySale: Record<string, number>
@@ -461,10 +463,24 @@ export default function SalesPage() {
     },
   })
 
-  const { data: { sales, netPayoutBySale } = { sales: [], netPayoutBySale: {} }, isLoading, error: loadError } = useQuery({
+  const periodQuery = useQuery({
     queryKey: ['sales', range.start, range.end],
     queryFn: () => fetchSales(range.start, range.end),
   })
+  // Typing a search looks across ALL dates, not just the selected period:
+  // finding a sale must not depend on guessing its date first (2026-12-03).
+  const searchTerm = search.trim().toLowerCase()
+  const searching = searchTerm.length > 0
+  const allQuery = useQuery({
+    queryKey: ['sales', null, null],
+    queryFn: () => fetchSales(null, null),
+    enabled: searching,
+  })
+  const activeQuery = searching ? allQuery : periodQuery
+  const { sales, netPayoutBySale } = activeQuery.data ?? EMPTY_SALES
+  const periodSales = periodQuery.data?.sales ?? EMPTY_SALES.sales
+  const isLoading = activeQuery.isLoading
+  const loadError = activeQuery.error
 
   const inList = deepSaleId ? sales.find(s => s.id === deepSaleId) ?? null : null
   const { data: deepSale } = useQuery({
@@ -494,8 +510,8 @@ export default function SalesPage() {
       if (returnFilter === 'has_return' && !hasReturn) return false
       if (returnFilter === 'units_out' && !(s.return_status === 'full' && unitsTaken(s) > 0)) return false
       if (returnFilter === 'unconfirmed' && !(s.return_status === 'full' && !s.trade_id && unitsTaken(s) === 0 && s.inventory_status !== 'reconciled')) return false
-      if (!search) return true
-      const q = search.toLowerCase()
+      if (!searching) return true
+      const q = searchTerm
       return (
         // Both names: an unlinked sale (or one just unlinked) has only its
         // listing title in item_name, and must stay findable by it.
@@ -508,7 +524,7 @@ export default function SalesPage() {
         formatPaymentSplits(s.payments).toLowerCase().includes(q)
       )
     })
-  }, [sales, search, platformFilter, returnFilter])
+  }, [sales, searching, searchTerm, platformFilter, returnFilter])
 
   const totalRevenue = filtered
     .filter(s => s.return_status !== 'full')
@@ -557,8 +573,8 @@ export default function SalesPage() {
   const shortcutSales = useMemo(
     // Same rule as everywhere else (needsInventoryLink): a fully refunded sale
     // (cancelled / came back) never needs a link, even without an item.
-    () => (sales ?? []).filter(s => !s.item_id && s.item_name && needsInventoryLink(s)),
-    [sales]
+    () => periodSales.filter(s => !s.item_id && s.item_name && needsInventoryLink(s)),
+    [periodSales]
   )
 
   return (
@@ -584,6 +600,9 @@ export default function SalesPage() {
               placeholder="Search item, order ID, platform, payment…"
               className="col-span-2 w-full md:w-64 border border-gray-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-gray-900"
             />
+            {searching && (
+              <span className="col-span-2 text-xs text-gray-500 whitespace-nowrap">Searching all dates</span>
+            )}
             <select
               value={platformFilter ?? ''}
               onChange={e => setPlatformFilter(e.target.value || null)}
