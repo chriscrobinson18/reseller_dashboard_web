@@ -32,6 +32,12 @@ Read this, then the open items in [`TASKS.md`](../TASKS.md) "Books cleanup", the
 | 2026-11-12 | Duplicate items | Merge duplicate items only when their lots come from distinct charges. |
 | 2026-11-12 | Sales ↔ lots | Fully refunded sales are never linked (no unit left inventory). |
 | 2026-11-12 | Charge/refund pairs | Same merchant + same amount + refund within 90 days → net-zero pair. Pairs reaching into 2024 are left out (a 2025 refund of a 2024 purchase correctly reduces 2025 cost of goods). |
+| 2026-12-02 | Store-credit refunds | A refund paid as store credit / gift card never reaches the bank. Book it as two manual `cost_of_goods` rows: **+credit** on the day it was issued (applied to the original purchase, e.g. as a return) and **−credit** on the day it was spent (a second funding source for the new purchase's lots). Purchases then land in the right years and lots carry their true cost. |
+| 2026-12-02 | Credit-line purchases (PayPal Credit) | Payments to the credit line are `transfer`. The purchases themselves are only on the line's statements, so each is added as a manual `cost_of_goods` row ("PayPal Credit (not in bank feed)") with its lots. Statements Dec 2024 – Sep 2025 processed; every statement balances and chains. |
+| 2026-12-02 | Launch / raffle fees (EQL "Run Fair") | A fee charged on a **win** is part of that item's cost: keep `cost_of_goods` and add it to the item's lot (Add cost → Other, linked to the charge). A fee on a loss is Other expenses (Line 27a). |
+| 2026-12-02 | Storage-unit auctions | One lot per unit funded by every payment for it (online buyer premium, bid paid at the facility (card or cash), mover); then a breakdown into the items pulled out. Cash and mover payments are manual `cost_of_goods` rows. |
+| 2026-12-02 | Grading fee on a card sold the same year | Attribute the grading charge to the sale (profit-only attribution) instead of building a lot just for it; never both. A standalone "grading fees" lot is wrong (phantom inventory). |
+| 2026-12-02 | Free items / gift-with-purchase | Owner: items received free are carried at $0 (all purchase cost stays on the paid item). |
 | 2026-12-02 | Returned items | Same flow as purchase credits: the refund is applied to its purchase with the units sent back; they leave the lot at cost, and any shortfall (restocking fee) stays an expense, not inventory. Schedule C unchanged. [features/inventory.md](features/inventory.md#purchase-credits) |
 | 2026-12-01 | Price matches / kept-goods partial refunds | **Purchase credit:** the refund stays `cost_of_goods` and is applied to its purchase's lots, lowering their cost so sale profit is right (purchase allowance, Reg. §1.471-3(b)). Schedule C unchanged. Returned units instead reduce the lot's quantity. [features/inventory.md](features/inventory.md#purchase-credits) |
 | 2026-11-13 | Review markers | `ai_reviewed` / `owner_reviewed` on transactions, sales and lots; owner-reviewed rows are locked at the database ([supabase-schema.md](supabase-schema.md#review-markers-review_status-added-2026-11-13)). |
@@ -61,6 +67,14 @@ Everything below is merged to `main` and live.
   - **Wallet deposits (PayPal, Zelle, Cash App, Venmo) without recorded sales: the main open item** (Phases 2–3).
 - **Imports:** every import card is re-upload safe; eBay Transaction Report import fixed (books exactly eBay's Net amount per row).
 
+## Where things stand (2026-12-02)
+
+- **2024 ending inventory** is stored as filed on the 2024 return (Part III beginning for 2025). The 2025 cost sheet suggests the filed figure missed one low-value item; immaterial, noted for the preparer.
+- **2026 cost of goods reviewed by the owner**; every 2026 purchase that should have lots has them (worklists read 0 without lots / 0 partly linked). 2025 cost of goods is next.
+- **New app features live:** purchase credits & returns from a refund (`Apply to a purchase`), lot worklists that ignore deleted lots / breakdown cards / report copies, Expenses header totals over the visible rows.
+- **Owner's 2025 cost & sales sheet** (kept outside the repo) is the source for 2025 in-person sales, purchases without emails and breakdowns. Its eBay/Amazon rows were cross-checked against the app by order number: prices identical; every money difference explained, with the app the more complete side.
+- **Next steps checklist:** [books-next-steps.md](books-next-steps.md).
+
 ## Production change history
 
 Counts only; backups of every change were kept privately.
@@ -74,7 +88,10 @@ Counts only; backups of every change were kept privately.
 - **2026-11-20** — Refunded but kept (owner confirmed): a 2025 order was fully refunded while the goods were kept and later sold. The charge and refund are paired net zero (no change to Schedule C; they already netted). The lots' `unit_cost` and `initial_unit_cost` are set to 0 and their charge allocations to 0, so the sales carry a $0 cost basis. Rule for future cases: refund kept, so pair the charge with the refund and zero the lot cost; do not delete the lot.
 - **2026-11-23** — Returns: `record_return` redeployed (an in-app return no longer stacks on a refund the platform import already recorded). Two sales whose refund had been doubled were corrected to match their return records (Line 2 overstated before the fix). `transactions.profit_sale_id` added (profit-only attribution; no Schedule C effect).
 - **2026-11-24** — Amazon/Mercari sync v7 deployed: imported sales now carry the gross price with refunds on `refunded_amount` (Line 1 gross / Line 2 refund) instead of a price net of refunds. Four Amazon sales corrected (three fully refunded orders that showed a $0 price, and one order whose later full refund, confirmed by the owner from Seller Central, wasn't in an imported report yet). The return record of one of them was set to its refund. Net income changed only by that later refund.
+- **2026-12-01** — Purchase-credit feature released (refund applied to a purchase lowers its lots' cost). 2024 ending inventory entered from the filed return.
+- **2026-12-02** — Returned-items release: migration `20261202120000_lot_link_returns.sql` (two additive columns on `inventory_lot_transactions`) applied before the app release. Expenses worklist / header fixes released.
+- **2026-12-02** — Data (counts only; backups kept privately): a store-credit refund booked as two manual rows (2025 credit issued, applied as a full return closing one lot; 2026 credit spent, funding two lots at their true cost); two storage-auction units set up as funded lots (two manual rows: a cash payment and a mover); four identical retailer orders recorded (one bank charge plus three PayPal Credit purchases added as manual rows), with lots for the item and its free gift set, and their eight 2025 sales linked (0 left on hand); one January 2025 PayPal Credit purchase added with its lot (its sale is still to be recorded).
 
 ## Next
 
-See TASKS.md "Books cleanup": Phase 2 (classify wallet deposits), Phase 3 (missing sales), Phase 4 (missing expenses), Phase 5 (year-end inventory values), Phase 6 (close each year and hand to the preparer).
+See [books-next-steps.md](books-next-steps.md) (the working checklist) and TASKS.md "Books cleanup": Phase 2 (classify wallet deposits), Phase 3 (missing sales), Phase 4 (missing expenses), Phase 5 (year-end inventory values), Phase 6 (close each year and hand to the preparer).
