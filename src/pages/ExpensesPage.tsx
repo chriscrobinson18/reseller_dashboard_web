@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Search, Filter, ChevronDown, Plus, Pencil, Trash2, Tag, X, ExternalLink, ArrowUp, ArrowDown, Lock, Scale } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { getPeriodRange, type PeriodPreset } from '../lib/periods'
-import { resolveCategory } from '../lib/categories'
+import { resolveCategory, isSaleDerivedTransaction } from '../lib/categories'
 import { parseSearchTerms, buildSearchIndex, matchesTerms } from '../lib/transactionSearch'
 import { formatUSD, formatDate, formatShortDate, selectRange } from '../lib/utils'
 import { updateTransaction, deleteTransaction, unpairNetZero } from '../lib/mutations'
@@ -670,6 +670,12 @@ export default function ExpensesPage() {
     if (!lotAlloc) return status
     for (const t of transactions) {
       if (t.schedule_c_category !== 'cost_of_goods' || t.net_zero_pair_id || t.trade_id) continue
+      // Sale-derived / imported report rows are audit copies (e.g. an eBay
+      // Transaction Report "eBay funds purchase" mirrors the manual purchase
+      // that carries the lots). They're hidden from the list by default and
+      // never count on Schedule C, so they don't belong in these worklists:
+      // counting them showed a number the filtered list could never show.
+      if (isSaleDerivedTransaction(t)) continue
       if (t.amount > 0) {
         // A Cost of Goods refund not (fully) applied to a purchase as a credit.
         if (Math.round((lotAlloc.get(t.id) ?? 0) * 100) < Math.round(t.amount * 100)) status.set(t.id, 'credit')
