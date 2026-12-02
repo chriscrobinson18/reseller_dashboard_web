@@ -50,6 +50,14 @@ async function fetchSaleById(id: string): Promise<{ sale: Sale | null; netPayout
   return { sale: r.sales.find(s => s.id === id) ?? null, netPayoutBySale: r.netPayoutBySale }
 }
 
+/** Ids per `.in()` request: they travel in the URL, which has a size limit. */
+const ID_BATCH = 200
+function chunk<T>(xs: T[], n: number): T[][] {
+  const out: T[][] = []
+  for (let i = 0; i < xs.length; i += n) out.push(xs.slice(i, i + n))
+  return out
+}
+
 async function fetchSales(start: string | null, end: string | null, narrow?: { id?: string; bundleId?: string }): Promise<{
   sales: Sale[]
   netPayoutBySale: Record<string, number>
@@ -80,12 +88,17 @@ async function fetchSales(start: string | null, end: string | null, narrow?: { i
   const saleIds = sales.map(s => s.id)
   let netPayoutBySale: Record<string, number> = {}
   if (saleIds.length > 0) {
-    const txns = await fetchAllRows<{ related_sale_id: string | null; amount: number }>((from, to) => supabase
-      .from('transactions')
-      .select('related_sale_id, amount')
-      .in('related_sale_id', saleIds)
-      .order('id')
-      .range(from, to))
+    // In batches: the id list goes in the URL, and a full year (~600 sales)
+    // overflowed the request, so the whole page failed to load (2026-12-03).
+    const txns: { related_sale_id: string | null; amount: number }[] = []
+    for (const batch of chunk(saleIds, ID_BATCH)) {
+      txns.push(...await fetchAllRows<{ related_sale_id: string | null; amount: number }>((from, to) => supabase
+        .from('transactions')
+        .select('related_sale_id, amount')
+        .in('related_sale_id', batch)
+        .order('id')
+        .range(from, to)))
+    }
     netPayoutBySale = txns.reduce((acc, t) => {
       acc[t.related_sale_id!] = (acc[t.related_sale_id!] ?? 0) + t.amount
       return acc
@@ -98,11 +111,15 @@ async function fetchSales(start: string | null, end: string | null, narrow?: { i
   // by line price: a $100 line in a $200 order bears half the fee.
   const bundleIds = [...new Set(sales.map(s => s.bundle_id).filter(Boolean))] as string[]
   if (bundleIds.length > 0) {
-    const { data: bundles, error: bErr } = await supabase
-      .from('sale_bundles')
-      .select('id, fees, shipping_cost')
-      .in('id', bundleIds)
-    if (bErr) throw bErr
+    const bundles: { id: string; fees: number | null; shipping_cost: number | null }[] = []
+    for (const batch of chunk(bundleIds, ID_BATCH)) {
+      const { data, error: bErr } = await supabase
+        .from('sale_bundles')
+        .select('id, fees, shipping_cost')
+        .in('id', batch)
+      if (bErr) throw bErr
+      bundles.push(...(data ?? []))
+    }
 
     const grossByBundle: Record<string, number> = {}
     for (const s of sales) {
@@ -444,7 +461,7 @@ export default function SalesPage() {
     },
   })
 
-  const { data: { sales, netPayoutBySale } = { sales: [], netPayoutBySale: {} }, isLoading } = useQuery({
+  const { data: { sales, netPayoutBySale } = { sales: [], netPayoutBySale: {} }, isLoading, error: loadError } = useQuery({
     queryKey: ['sales', range.start, range.end],
     queryFn: () => fetchSales(range.start, range.end),
   })
@@ -601,6 +618,10 @@ export default function SalesPage() {
         <div className="flex-1 overflow-y-auto">
           {isLoading ? (
             <div className="p-8 text-center text-gray-400 text-sm">Loading sales…</div>
+          ) : loadError ? (
+            // A failed load must not read as "no matches" (it once hid every
+            // sale of a full year behind an empty search result).
+            <div className="p-8 text-center text-red-600 text-sm">Couldn't load sales: {(loadError as Error).message}</div>
           ) : filtered.length === 0 ? (
             <div className="p-8 text-center text-gray-400 text-sm">No sales found.</div>
           ) : (
