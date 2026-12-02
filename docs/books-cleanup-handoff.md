@@ -100,6 +100,8 @@ Counts only; backups of every change were kept privately.
 
 - **2026-12-03** — Unlink-sale release: migration `20261203120000_unlink_sale_from_item.sql` applied before the app release (live function body verified identical to the repo; `authenticated` only). App released (`main` fast-forwarded, Vercel deploy succeeded). Sale panel → Inventory → "Wrong item? Unlink from inventory".
 
+- **2026-12-03** — Duplicate items merged (owner-approved, 5 pairs, same product under two names: wording differences only, comparable unit costs, no shared charges, no owner-reviewed lots or sales). The duplicate's lots (19, incl. deleted ones) moved to the kept item and were marked `ai_reviewed`; the duplicates were soft-deleted. Per kept item, units, on-hand units and total lot cost were identical before and after. Candidates left for the owner: a value-box pair (with/without the sport in the name), a White Flare ETB pair (regular vs Pokémon Center wording at the same price), a headcover pair, two items named only as truncated email products.
+
 ## Next
 
 See [books-next-steps.md](books-next-steps.md) (the working checklist) and TASKS.md "Books cleanup": Phase 2 (classify wallet deposits), Phase 3 (missing sales), Phase 4 (missing expenses), Phase 5 (year-end inventory values), Phase 6 (close each year and hand to the preparer).
