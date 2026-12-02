@@ -1560,6 +1560,20 @@ export async function linkSaleToItem(saleId: string, itemId: string): Promise<{ 
 }
 
 /**
+ * Undoes linkSaleToItem: every unit the sale took goes back to its own lot,
+ * the sale's inventory_movements are deleted and item_id is cleared, via the
+ * unlink_sale_from_item RPC (migration 20261203120000). The sale, its money
+ * and its transactions are unchanged; only its cost of goods sold goes away
+ * until it is linked again. Refuses trade sales and sales with an in-app
+ * return that put units back.
+ */
+export async function unlinkSaleFromItem(saleId: string): Promise<{ units_restored: number; movements_removed: number }> {
+  const { data, error } = await supabase.rpc('unlink_sale_from_item', { p_sale_id: saleId })
+  if (error) throw error
+  return data as { units_restored: number; movements_removed: number }
+}
+
+/**
  * Full edit of a sale (mirrors iOS updateSale). Updates the sale row, recomputes
  * net_payout, and for manual sales keeps the linked payout/fee/shipping transaction
  * rows in sync (amount + date) so Schedule C stays correct.
