@@ -455,7 +455,11 @@ export default function SalesPage() {
     enabled: !!deepSaleId && !inList,
     queryFn: () => fetchSaleById(deepSaleId!),
   })
-  const selected = deepSaleId ? (inList ?? deepSale?.sale ?? null) : localSelected
+  // A row click keeps a snapshot; read the current row from the list so the
+  // panel reflects changes made in it (link / unlink / refund decisions).
+  const selected = deepSaleId
+    ? (inList ?? deepSale?.sale ?? null)
+    : (localSelected ? (sales.find(s => s.id === localSelected.id) ?? localSelected) : null)
   const detailNetPayouts = deepSaleId && !inList && deepSale ? deepSale.netPayoutBySale : netPayoutBySale
 
   const platformOptions = useMemo(() => {
@@ -476,7 +480,10 @@ export default function SalesPage() {
       if (!search) return true
       const q = search.toLowerCase()
       return (
+        // Both names: an unlinked sale (or one just unlinked) has only its
+        // listing title in item_name, and must stay findable by it.
         (s.items?.name ?? '').toLowerCase().includes(q) ||
+        (s.item_name ?? '').toLowerCase().includes(q) ||
         (s.external_order_id ?? '').toLowerCase().includes(q) ||
         (s.platform ?? '').toLowerCase().includes(q) ||
         (s.payment_method ?? '').toLowerCase().includes(q) ||
