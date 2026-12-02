@@ -97,7 +97,9 @@ export default function TransactionInventorySection({ transactionId, transaction
   // Per-link amount, not the lot's full cost: a split-tender lot is only
   // partly funded by this transaction, and summing full cost would overstate
   // how much of this purchase has been turned into inventory.
-  const allocated = lots.reduce((s, l) => s + Number(l.allocated_amount), 0)
+  // Cards from a breakdown mirror their box's link to this charge; the box lot
+  // already carries that cost, so counting both showed twice the charge.
+  const allocated = lots.filter(l => !l.box_opening_id).reduce((s, l) => s + Number(l.allocated_amount), 0)
   const remaining = transactionTotal - allocated
 
   const pendingQty = parseInt(quantity, 10)

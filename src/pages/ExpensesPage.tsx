@@ -598,10 +598,27 @@ export default function ExpensesPage() {
     // Under 'items' so every lot link/unlink (which invalidates ['items']) refreshes it.
     queryKey: ['items', 'lot-allocations'],
     queryFn: async () => {
-      const rows = await fetchAllRows<{ transaction_id: string; allocated_amount: number }>((from, to) => supabase
-        .from('inventory_lot_transactions').select('transaction_id, allocated_amount').order('id').range(from, to))
+      const rows = await fetchAllRows<{
+        transaction_id: string
+        allocated_amount: number
+        returned_quantity: number | null
+        // Many-to-one embed: PostgREST returns one object (the generated type says array).
+        inventory_lots: unknown
+      }>((from, to) => supabase
+        .from('inventory_lot_transactions')
+        .select('transaction_id, allocated_amount, returned_quantity, inventory_lots(deleted_at, box_opening_id)')
+        .order('id').range(from, to))
       const m = new Map<string, number>()
-      for (const r of rows) m.set(r.transaction_id, (m.get(r.transaction_id) ?? 0) + Number(r.allocated_amount))
+      for (const r of rows) {
+        // Only links that still represent inventory count: a deleted lot's link
+        // is left behind by deleteLot (it hid charges whose lots were all
+        // deleted), and cards from a breakdown mirror their box's link (the box
+        // already counts it). A lot closed by a full return still counts.
+        const lot = r.inventory_lots as { deleted_at: string | null; box_opening_id: string | null } | null
+        if (lot?.box_opening_id) continue
+        if (lot?.deleted_at && !(Number(r.returned_quantity ?? 0) > 0)) continue
+        m.set(r.transaction_id, (m.get(r.transaction_id) ?? 0) + Number(r.allocated_amount))
+      }
       return m
     },
   })
