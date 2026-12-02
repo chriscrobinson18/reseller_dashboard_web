@@ -92,6 +92,8 @@ Counts only; backups of every change were kept privately.
 - **2026-12-02** — Returned-items release: migration `20261202120000_lot_link_returns.sql` (two additive columns on `inventory_lot_transactions`) applied before the app release. Expenses worklist / header fixes released.
 - **2026-12-02** — Data (counts only; backups kept privately): a store-credit refund booked as two manual rows (2025 credit issued, applied as a full return closing one lot; 2026 credit spent, funding two lots at their true cost); two storage-auction units set up as funded lots (two manual rows: a cash payment and a mover); four identical retailer orders recorded (one bank charge plus three PayPal Credit purchases added as manual rows), with lots for the item and its free gift set, and their eight 2025 sales linked (0 left on hand); one January 2025 PayPal Credit purchase added with its lot (its sale is still to be recorded).
 
+- **2026-12-02** — Stage 1 (2025 expense categories), owner-approved, counts only: 5 personal rows → cost of goods (vinyl bought for resale; all units sold on Amazon in 2025); 2 Memberships rows → cost of goods (store purchases of items sold on eBay); 2 tax-software rows Taxes & Licenses → Legal & Professional; 1 settlement row → personal (owner: personal payment). An Amazon card charge covering a negative seller balance was confirmed as `settlement` (same rule as eBay; the owner re-tagged it). Re-queried totals reconciled per category.
+
 ## Next
 
 See [books-next-steps.md](books-next-steps.md) (the working checklist) and TASKS.md "Books cleanup": Phase 2 (classify wallet deposits), Phase 3 (missing sales), Phase 4 (missing expenses), Phase 5 (year-end inventory values), Phase 6 (close each year and hand to the preparer).

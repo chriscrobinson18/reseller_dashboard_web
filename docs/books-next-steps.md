@@ -6,7 +6,7 @@ The working checklist for getting 2025 and 2026 up to date. Context and rules: [
 
 Finish each stage for **both years** before the next, because each depends on the one before: charge → inventory lot → sale → bundle → breakdown.
 
-1. **Expense categories** — review every bank/card expense's category. *2026 cost of goods: done. 2025: next.* Don't mark cost-of-goods rows "Reviewed by me" until their lots are done (the review lock blocks AI linking).
+1. **Expense categories** — review every bank/card expense's category. *2026 cost of goods: done. 2025: first pass done 2026-12-02 (evidence-backed fixes applied; uncategorized rows and the Cash App self-transfer left for the owner). 2026 non-cost-of-goods: next, reviewed on its own.* Don't mark cost-of-goods rows "Reviewed by me" until their lots are done (the review lock blocks AI linking).
 2. **Expenses outside the bank feed** — wallet-balance and cash purchases (Facebook Marketplace / Groups, Discord), PayPal Credit purchases, store credit, cash at the storage facility. Manual `cost_of_goods` rows per [reconciliation.md](reconciliation.md#manual-entries-for-money-outside-the-bank-feed).
 3. **Inventory lots for every cost-of-goods charge** — Expenses → Inventory filter: "Cost of goods without lots" (2025 has the backlog), "Refunds not applied to a purchase". The 2025 sheet covers many purchases with no order email. Create the 2024 carry-over lots from the sheet's 2024 rows.
 4. **Marketplace sales (eBay / Amazon / TCGplayer)** — tie-out clean, then link unlinked sales to lots (the sheet's eBay/Amazon rows give the item per order number).
