@@ -28,7 +28,7 @@ Finish each stage for **both years** before the next, because each depends on th
 - [ ] **Notes on rows locked to AI** for the store-credit and storage-unit work (listed in the session; owner adds them).
 
 - [ ] **2025 wallet statements (optional evidence):** the Zelle (Jan–May), Venmo (Jan–Jul) and Apple Cash sales were recorded from the sheet without a matching deposit in the bank feed. Statements of the unsynced checking account, Venmo and Apple Cash would confirm them.
-- [ ] **A 2025 $0 sheet row** (bundles + a booster box, Nov): given away or traded? Remove the units from inventory accordingly (Stage 7/8).
+- [ ] **2025 card breaks (Stage 7):** the sheet's "Card Break" rows (55, incl. one Nov row first labelled Cash; owner confirmed it is a card break) list sealed product opened for cards, with cost and no sale. Each becomes a breakdown of its lots into the cards pulled; the single-card sales then link to those cards.
 - [ ] **2025 PayPal non-sale receipts:** shopping cashback that paid the PayPal Credit balance, parcel-insurance claim payouts, small bank-named payouts: owner/preparer to classify.
 - [ ] **2026 PayPal:** a 4-line bundle recorded on the wrong date/platform matches a June PayPal receipt (re-date, set PayPal); November 2026 statement needed.
 - [ ] **Code (bug):** `sales` has a unique index on `(user_id, external_order_id)`, but `recordBundleSale` copies the order ID onto every line, so any multi-line bundle with an order ID fails. AI-written bundles keep the ID on `sale_bundles` only and leave it null on the lines.
