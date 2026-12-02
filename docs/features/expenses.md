@@ -113,7 +113,7 @@ Pairs a charge with the transaction that cancels it exactly (a full refund, or a
 
 ### Partial refunds / restocking fees
 
-**Kept the goods** (price match, partial refund for damage, rebate)? Apply the refund to its purchase as a [purchase credit](inventory.md#purchase-credits): the lot costs drop and sale profit is right. The steps below are for goods that were **returned**.
+**Use the refund's "Apply to a purchase"** ([purchase credits](inventory.md#purchase-credits), 2026-12-02): enter the units sent back (0 if you kept the goods) and the app removes them from inventory, keeps any restocking fee out of inventory as an expense, or lowers the cost of goods you kept. The manual steps below are the older way and are only needed for cases it refuses (breakdown lots, split-tender lots).
 
 A return refunded minus a restocking fee does not cancel exactly, so it is not a net-zero pair. Book it as follows:
 

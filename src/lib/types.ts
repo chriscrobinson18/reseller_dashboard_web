@@ -168,6 +168,10 @@ export interface InventoryLotTransaction {
   transaction_id: string
   /** Unsigned magnitude this transaction contributed to the lot's cost. */
   allocated_amount: number
+  /** Purchase credits (refund links) only: units this refund took back out of the lot. */
+  returned_quantity?: number
+  /** Purchase credits only: returned units' cost the refund didn't cover (restocking fee). */
+  return_fee?: number
   created_at: string
 }
 

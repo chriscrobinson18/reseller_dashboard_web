@@ -109,11 +109,17 @@ export function basisFromAdjustments(
 // magnitude; the sign comes from the transaction: charges (amount < 0) fund
 // the lot, credits (amount > 0) reduce it.
 
-/** A lot's net purchase cost from its funding links: charges minus credits. */
-export function netLotFunding(links: Array<{ allocatedAmount: number; transactionAmount: number }>): number {
+/**
+ * A lot's net purchase cost from its funding links: charges minus credits.
+ * A credit that took units back (a return) also carries the part of those
+ * units' cost the refund didn't cover (`returnFee`, e.g. a restocking fee):
+ * that money left inventory as an expense, so it comes off too.
+ */
+export function netLotFunding(links: Array<{ allocatedAmount: number; transactionAmount: number; returnFee?: number }>): number {
   const cents = links.reduce((s, l) => {
     const c = Math.round(l.allocatedAmount * 100)
-    return l.transactionAmount > 0 ? s - c : s + c
+    if (l.transactionAmount > 0) return s - c - Math.round((l.returnFee ?? 0) * 100)
+    return s + c
   }, 0)
   return cents / 100
 }
@@ -181,4 +187,71 @@ export function distributeCredit(
 export function unitCostAfterCredits(grossCents: number, creditCents: number, quantity: number): number {
   if (!Number.isFinite(quantity) || quantity <= 0) return 0
   return Math.round((grossCents - creditCents) / quantity) / 100
+}
+
+export interface CreditLotInput {
+  lotId: string
+  /** Units currently in the lot (before this return). */
+  quantity: number
+  /** The lot's purchase price per unit, in cents. */
+  unitCents: number
+  /** What the chosen purchase paid for this lot, in cents (weights a price adjustment). */
+  grossCents: number
+  /** Units sent back with this refund (0 = none). */
+  returned: number
+}
+
+export interface CreditLotResult {
+  lotId: string
+  /** Refund cents applied to this lot. */
+  creditCents: number
+  /** Returned units' cost the refund didn't cover (restocking fee): an expense, not inventory. */
+  feeCents: number
+}
+
+/**
+ * Splits one refund across a purchase's lots, for returns, price adjustments
+ * or both.
+ *
+ *  - No units returned: a price adjustment on everything (distributeCredit).
+ *  - Units returned and the refund ≤ their cost: the refund covers the returned
+ *    units; whatever it falls short of their cost is a fee (`feeCents`), so the
+ *    kept units keep their price.
+ *  - Units returned and the refund > their cost (tax or shipping refunded too):
+ *    the returned units come off at cost and the excess is a price adjustment
+ *    on the units kept.
+ */
+export function splitPurchaseCredit(lots: CreditLotInput[], amountCents: number): CreditLotResult[] {
+  const amount = Math.round(amountCents)
+  if (amount <= 0) throw new Error('Credit must be greater than $0.00')
+  for (const l of lots) {
+    if (!Number.isInteger(l.returned) || l.returned < 0 || l.returned > l.quantity) {
+      throw new Error('Units returned must be a whole number no larger than the lot')
+    }
+  }
+  const credit = new Map<string, number>(lots.map(l => [l.lotId, 0]))
+  const fee = new Map<string, number>(lots.map(l => [l.lotId, 0]))
+  const returnedCost = (l: CreditLotInput) => l.returned * l.unitCents
+  const totalReturned = lots.reduce((s, l) => s + returnedCost(l), 0)
+
+  if (totalReturned === 0) {
+    for (const x of distributeCredit(lots.map(l => ({ lotId: l.lotId, quantity: l.quantity, grossCents: l.grossCents })), amount)) {
+      credit.set(x.lotId, x.creditCents)
+    }
+  } else if (amount <= totalReturned) {
+    const returning = lots.filter(l => l.returned > 0)
+    for (const x of distributeCredit(returning.map(l => ({ lotId: l.lotId, quantity: 1, grossCents: returnedCost(l) })), amount)) {
+      credit.set(x.lotId, x.creditCents)
+    }
+    for (const l of returning) fee.set(l.lotId, returnedCost(l) - credit.get(l.lotId)!)
+  } else {
+    for (const l of lots) credit.set(l.lotId, returnedCost(l))
+    const kept = lots.filter(l => l.quantity - l.returned > 0)
+    if (kept.length === 0) throw new Error('The refund is more than the returned items cost, and nothing from this purchase was kept')
+    const excess = amount - totalReturned
+    for (const x of distributeCredit(kept.map(l => ({ lotId: l.lotId, quantity: l.quantity - l.returned, grossCents: (l.quantity - l.returned) * l.unitCents })), excess)) {
+      credit.set(x.lotId, credit.get(x.lotId)! + x.creditCents)
+    }
+  }
+  return lots.map(l => ({ lotId: l.lotId, creditCents: credit.get(l.lotId)!, feeCents: fee.get(l.lotId)! }))
 }

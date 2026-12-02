@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { splitLotCost, tiersTotal, basisFromAdjustments, netLotFunding, distributeCredit, unitCostAfterCredits } from '../lotCost'
+import { splitLotCost, tiersTotal, basisFromAdjustments, netLotFunding, distributeCredit, unitCostAfterCredits, splitPurchaseCredit } from '../lotCost'
 
 describe('splitLotCost', () => {
   it('pushes the remainder cent onto the last unit', () => {
@@ -109,6 +109,13 @@ describe('netLotFunding', () => {
       { allocatedAmount: 20.01, transactionAmount: 20.01 },
     ])).toBe(79.99)
   })
+  it('also takes a return fee off (cost of returned units the refund did not cover)', () => {
+    // 3 × $100 bought, 1 returned for a $90 refund: $10 fee → 2 kept units still cost $200.
+    expect(netLotFunding([
+      { allocatedAmount: 300, transactionAmount: -300 },
+      { allocatedAmount: 90, transactionAmount: 90, returnFee: 10 },
+    ])).toBe(200)
+  })
   it('is the plain sum with no credits', () => {
     expect(netLotFunding([{ allocatedAmount: 10, transactionAmount: -10 }, { allocatedAmount: 2.5, transactionAmount: -30 }])).toBe(12.5)
   })
@@ -177,5 +184,53 @@ describe('unitCostAfterCredits', () => {
   })
   it('rounds to the cent when the net does not divide evenly', () => {
     expect(unitCostAfterCredits(1000, 0, 3)).toBe(3.33)
+  })
+})
+
+describe('splitPurchaseCredit', () => {
+  const lot = (lotId: string, quantity: number, unitCents: number, returned = 0) =>
+    ({ lotId, quantity, unitCents, grossCents: quantity * unitCents, returned })
+
+  it('no units returned → price adjustment across the purchase', () => {
+    expect(splitPurchaseCredit([lot('a', 1, 30000), lot('b', 1, 10000)], 4000)).toEqual([
+      { lotId: 'a', creditCents: 3000, feeCents: 0 },
+      { lotId: 'b', creditCents: 1000, feeCents: 0 },
+    ])
+  })
+
+  it('full refund for 1 returned unit → no fee, kept units keep their price', () => {
+    expect(splitPurchaseCredit([lot('a', 3, 10000, 1)], 10000)).toEqual([{ lotId: 'a', creditCents: 10000, feeCents: 0 }])
+  })
+
+  it('restocking fee: $90 back for a $100 unit → $10 fee', () => {
+    expect(splitPurchaseCredit([lot('a', 3, 10000, 1)], 9000)).toEqual([{ lotId: 'a', creditCents: 9000, feeCents: 1000 }])
+  })
+
+  it('returned item from a mixed order: only that lot is credited', () => {
+    expect(splitPurchaseCredit([lot('a', 1, 5000), lot('b', 2, 2500, 2)], 5000)).toEqual([
+      { lotId: 'a', creditCents: 0, feeCents: 0 },
+      { lotId: 'b', creditCents: 5000, feeCents: 0 },
+    ])
+  })
+
+  it('refund above the returned cost (tax refunded) → excess lowers the kept units', () => {
+    // 2 × $100, 1 returned, $108 back: $100 for the return, $8 off the kept unit.
+    expect(splitPurchaseCredit([lot('a', 2, 10000, 1)], 10800)).toEqual([{ lotId: 'a', creditCents: 10800, feeCents: 0 }])
+  })
+
+  it('excess with nothing kept is refused', () => {
+    expect(() => splitPurchaseCredit([lot('a', 1, 10000, 1)], 10800)).toThrow()
+  })
+
+  it('rejects returning more units than the lot holds', () => {
+    expect(() => splitPurchaseCredit([lot('a', 2, 10000, 3)], 100)).toThrow()
+  })
+
+  it('credits and fees always add up to the returned cost when the refund is short', () => {
+    const lots = [lot('a', 3, 3333, 2), lot('b', 5, 1999, 1), lot('c', 1, 777)]
+    const r = splitPurchaseCredit(lots, 5000)
+    expect(r.reduce((s, x) => s + x.creditCents, 0)).toBe(5000)
+    expect(r.reduce((s, x) => s + x.creditCents + x.feeCents, 0)).toBe(2 * 3333 + 1999)
+    expect(r[2]).toEqual({ lotId: 'c', creditCents: 0, feeCents: 0 })
   })
 })

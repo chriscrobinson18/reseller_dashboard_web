@@ -48,7 +48,10 @@ export default function LotTransactionSlideOver({ lot, itemName, onClose }: Prop
   // A link to a refund (positive transaction) is a purchase credit: it lowers
   // the lot's cost rather than funding it (docs/features/inventory.md#purchase-credits).
   const isCreditLink = (transactionId: string) => (linkedTxs.find(t => t.id === transactionId)?.amount ?? -1) > 0
-  const funded = links.reduce((s, l) => s + (isCreditLink(l.transaction_id) ? -1 : 1) * Number(l.allocated_amount), 0)
+  // A return's fee (cost the refund didn't cover) also left the lot.
+  const funded = links.reduce((s, l) => s + (isCreditLink(l.transaction_id)
+    ? -(Number(l.allocated_amount) + Number(l.return_fee ?? 0))
+    : Number(l.allocated_amount)), 0)
   const unfunded = lotTotal - funded
   const fullyFunded = Math.abs(unfunded) < 0.01
 
@@ -183,8 +186,10 @@ export default function LotTransactionSlideOver({ lot, itemName, onClose }: Prop
 
                         <div className="flex items-center gap-1 shrink-0">
                           {credit ? (
-                            <span className="text-xs font-semibold tabular-nums text-green-700" title="Price adjustment: edit it from the refund">
+                            <span className="text-xs font-semibold tabular-nums text-green-700 text-right" title="Refund applied to this purchase: change it from the refund">
                               −{formatUSD(Number(l.allocated_amount))}
+                              {(l.returned_quantity ?? 0) > 0 && <span className="block text-[10px] font-normal text-gray-500">{l.returned_quantity} returned</span>}
+                              {Number(l.return_fee ?? 0) > 0 && <span className="block text-[10px] font-normal text-amber-700">fee {formatUSD(Number(l.return_fee))}</span>}
                             </span>
                           ) : editing ? (
                             <>
