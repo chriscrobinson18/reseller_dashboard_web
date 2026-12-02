@@ -95,6 +95,7 @@ Counts only; backups of every change were kept privately.
 - **2026-12-02** — Stage 1 (2025 expense categories), owner-approved, counts only: 5 personal rows → cost of goods (vinyl bought for resale; all units sold on Amazon in 2025); 2 Memberships rows → cost of goods (store purchases of items sold on eBay); 2 tax-software rows Taxes & Licenses → Legal & Professional; 1 settlement row → personal (owner: personal payment). An Amazon card charge covering a negative seller balance was confirmed as `settlement` (same rule as eBay; the owner re-tagged it). Re-queried totals reconciled per category.
 - **2026-12-02** — Lots for the 5 re-tagged vinyl charges (one new item, 5 lots of 2 units, each charge funded to the cent from its order email) and the item's 10 Amazon 2025 sales linked oldest-first (0 units left, every sale `ok`). Cost of the linked units equals the charges.
 - **2026-12-02** — Stage 1 (2026), owner-approved: 2 store charges for golf items bought for resale → cost of goods (one from Memberships, one from Personal); one live lot for a personal purchase soft-deleted with its now-empty item. Owner confirmed: a 2025 membership-kit lot stays cost of goods (resold); computer parts are business; a card in the bank feed is a personal card (payments to it stay `personal`).
+- **2026-12-02** — Owner-directed lots: 12 identical 2025 retailer charges each funded one lot of 1 unit of an existing sealed-product item (owner identified the product; charge = lot cost to the cent). No sales of that item are recorded yet.
 
 ## Next
 
