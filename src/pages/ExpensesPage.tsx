@@ -824,7 +824,11 @@ export default function ExpensesPage() {
     setSelectedIds(allSelected ? new Set() : new Set(selectable.map(t => t.id)))
   }
 
-  const income = filtered.filter(t => t.amount > 0 && t.record_type !== 'settlement').reduce((s, t) => s + t.amount, 0)
+  // Plain totals of the rows in view (every filter applies, nothing else is
+  // excluded): money in = all positive rows, money out = all negative rows.
+  // Settlement deposits used to be left out of "in", which read $0.00 for a
+  // view of deposits. Schedule C totals live on the Dashboard, not here.
+  const income = filtered.filter(t => t.amount > 0).reduce((s, t) => s + t.amount, 0)
   const expenses = filtered.filter(t => t.amount < 0).reduce((s, t) => s + Math.abs(t.amount), 0)
   const uncategorized = transactions.filter(t =>
     !t.schedule_c_category &&
