@@ -1191,6 +1191,16 @@ export async function updateTransaction(params: {
   if (error) throw error
 }
 
+/**
+ * Owner's display name for a transaction (transactions.custom_merchant).
+ * Works on bank-synced rows: Plaid sync never writes this column, and
+ * `merchant` keeps the bank descriptor for matching. null/blank clears it.
+ */
+export async function renameTransaction(id: string, name: string | null) {
+  const { error } = await supabase.from('transactions').update({ custom_merchant: name?.trim() || null }).eq('id', id)
+  if (error) throw error
+}
+
 /** Hard-deletes a transaction (mirrors iOS deleteTransaction). FK ON DELETE SET NULL unlinks lots. */
 export async function deleteTransaction(id: string) {
   const { error } = await supabase.from('transactions').delete().eq('id', id)
@@ -1590,6 +1600,8 @@ export async function updateSale(params: {
   shippingCost: number | null
   paymentMethod?: string | null
   payments?: PaymentSplit[] | null
+  /** Owner's display name (sales.custom_name). null clears it; undefined leaves it. */
+  customName?: string | null
 }) {
   const netPayout = params.salePrice - (params.fees ?? 0) - (params.shippingCost ?? 0)
   const { error } = await supabase
@@ -1603,6 +1615,7 @@ export async function updateSale(params: {
       fees: params.fees ?? 0,
       shipping_cost: params.shippingCost ?? null,
       net_payout: netPayout,
+      ...(params.customName === undefined ? {} : { custom_name: params.customName?.trim() || null }),
       // Omitted for bundle lines (the caller passes neither): the line keeps
       // the bundle's 'split' sentinel, and the breakdown lives on the bundle.
       ...(params.paymentMethod === undefined && params.payments === undefined

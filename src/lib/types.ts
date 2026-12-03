@@ -6,6 +6,8 @@ export type ReviewStatus = 'ai_reviewed' | 'owner_reviewed'
 export interface Transaction {
   id: string
   user_id: string
+  /** Owner-set display name (never written by Plaid sync); merchant keeps the bank descriptor. */
+  custom_merchant?: string | null
   plaid_transaction_id?: string
   date: string // 'yyyy-MM-dd'
   amount: number // negative = expense, positive = income
@@ -62,6 +64,8 @@ export interface Sale {
   user_id: string
   item_id?: string
   item_name?: string | null
+  /** Owner-set display name (never written by imports). See saleDisplayName. */
+  custom_name?: string | null
   platform?: string
   source: 'manual' | 'csv_import' | 'plaid' | 'trade' | 'ebay'
   quantity: number

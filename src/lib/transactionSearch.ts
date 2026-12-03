@@ -15,6 +15,7 @@ import type { Transaction } from './types'
 export function transactionHaystack(t: Transaction, customs: CustomCategory[]): string {
   const abs = Math.abs(t.amount)
   const parts: (string | null | undefined)[] = [
+    t.custom_merchant,
     t.merchant,
     t.notes,
     resolveCategory(t.schedule_c_category, customs)?.label,

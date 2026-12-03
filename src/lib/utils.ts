@@ -66,3 +66,20 @@ export function selectRange(
 export function clsx(...classes: (string | boolean | undefined | null)[]): string {
   return classes.filter(Boolean).join(' ')
 }
+
+/**
+ * The name to show for a sale: the owner's rename (custom_name), else the
+ * linked item's name, else the listing / free-text name. Imports refresh
+ * item_name, never custom_name (migration 20261203130000).
+ */
+export function saleDisplayName(s: { custom_name?: string | null; items?: { name?: string | null } | null; item_name?: string | null; product_name?: string | null }): string | null {
+  return s.custom_name?.trim() || s.items?.name || s.item_name || s.product_name || null
+}
+
+/**
+ * The name to show for a transaction: the owner's rename (custom_merchant),
+ * else the merchant / bank descriptor. Matching logic keeps using merchant.
+ */
+export function merchantDisplayName(t: { custom_merchant?: string | null; merchant?: string | null }): string | null {
+  return t.custom_merchant?.trim() || t.merchant || null
+}

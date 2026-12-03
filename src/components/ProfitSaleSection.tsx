@@ -3,19 +3,19 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ShoppingCart } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { attributeTransactionToSale } from '../lib/mutations'
-import { formatUSD, formatShortDate } from '../lib/utils'
+import { formatUSD, formatShortDate, saleDisplayName } from '../lib/utils'
 import type { Transaction } from '../lib/types'
 
 type SaleOption = {
   id: string; sold_at: string; sale_price: number; platform: string | null; external_order_id: string | null
-  item_name: string | null; product_name: string | null; deleted_at: string | null; items: { name: string } | null
+  item_name: string | null; product_name: string | null; custom_name?: string | null; deleted_at: string | null; items: { name: string } | null
 }
-const SALE_SELECT = 'id, sold_at, sale_price, platform, external_order_id, item_name, product_name, deleted_at, items(name)'
+const SALE_SELECT = 'id, sold_at, sale_price, platform, external_order_id, item_name, product_name, custom_name, deleted_at, items(name)'
 
 const shift = (d: string, n: number) => {
   const t = new Date(d.slice(0, 10) + 'T00:00:00Z'); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10)
 }
-const saleName = (s: SaleOption) => s.items?.name ?? s.item_name ?? s.product_name ?? 'Sale'
+const saleName = (s: SaleOption) => saleDisplayName(s) ?? 'Sale'
 
 /**
  * Transaction panel: attribute this charge to a sale for PROFIT ONLY

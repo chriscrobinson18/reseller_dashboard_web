@@ -14,7 +14,7 @@ import {
   setLotPurchaseDate,
   removePurchaseCredit,
 } from '../lib/mutations'
-import { formatUSD, formatDate } from '../lib/utils'
+import { formatUSD, formatDate, merchantDisplayName } from '../lib/utils'
 import type { InventoryLot, Transaction } from '../lib/types'
 
 interface Props {
@@ -168,7 +168,7 @@ export default function LotTransactionSlideOver({ lot, itemName, onClose }: Prop
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
                           <div className="text-xs font-medium text-gray-900 truncate">
-                            {t?.merchant || (t ? '—' : 'Loading…')}
+                            {(t && merchantDisplayName(t)) || (t ? '—' : 'Loading…')}
                           </div>
                           {t && (
                             <div className="flex items-center gap-1.5 mt-0.5">

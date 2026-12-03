@@ -20,7 +20,8 @@ Bank/manual/CSV-sourced money movements — the Schedule C source of truth for i
 | `date` | `'yyyy-MM-dd'` |
 | `amount` | **signed** numeric; negative = expense, positive = income |
 | `gross_amount` | optional, present on some rows (e.g. settlements) |
-| `merchant`, `type`, `notes`, `account_display` | |
+| `merchant`, `type`, `notes`, `account_display` | `merchant` is the bank descriptor on Plaid rows: matching logic (category rules, net-zero pairing, tie-out) reads it, and sync may replace it |
+| `custom_merchant` | nullable text — the owner's display name (migration `20261203130000_custom_names.sql`). **Never written by Plaid sync**; editable on bank rows. Shown via `merchantDisplayName()` (`src/lib/utils.ts`); searched alongside `merchant`. Not a review-locked field. |
 | `source` | `'plaid' \| 'manual' \| 'csv_import'` |
 | `type` | CHECK `inventory \| fee \| shipping \| other` (refund rows use `other`) |
 | `plaid_account_id` | Plaid account the row came from (null on rows the old cron inserted; backfill open in TASKS.md) |
@@ -76,6 +77,7 @@ The relational centerpiece — one row per sale event, FIFO-depletes inventory v
 | `return_status` | `'none' \| 'partial' \| 'full'` |
 | `refunded_quantity`, `refunded_amount` | populated by the `record_return` edge function (v21), driven from the web `ProcessReturnModal` (shipped 2026-07-10); decremented by `reverse_return` on return-edit |
 | `payment_method` | nullable text — how the buyer paid (`cash`, `venmo`, `cashapp`, `paypal`, `apple_pay`, `zelle`, `card`, `other`). **Orthogonal to `platform`**, which is *where* the sale happened: an eBay sale and a face-to-face sale can both settle over PayPal, and an in-person sale has no marketplace at all. Deliberately unconstrained — payment rails change faster than migrations, so the known list lives in `src/lib/paymentMethods.ts`. Null on sales predating the column. Holds the sentinel `'split'` when `payments` is set (and on every line of a split bundle). |
+| `custom_name` | nullable text — the owner's display name for the sale (migration `20261203130000_custom_names.sql`). **Never written by imports**: re-importing a platform report refreshes `item_name`, so a rename must live here. The app shows `saleDisplayName()` (`src/lib/utils.ts`): `custom_name`, else the linked item's name, else `item_name`; search matches all three. Not a review-locked field. |
 | `payments` | nullable jsonb — split-payment breakdown `[{"method":"cash","amount":60},{"method":"venmo","amount":40}]`, amounts summing to `sale_price`. Set only when `payment_method = 'split'` (check `sales_payments_shape`: ≥2 entries). Null on single-rail sales **and on bundle lines** — a split bundle's breakdown lives once on `sale_bundles.payments`. Added 2026-11-13 (`sale_payment_splits` migration). |
 | `sold_at` | full ISO timestamp (not just a date) |
 | `trade_id` | nullable FK to `trades`; set on the sale(s) for items given up in a trade. `ON DELETE SET NULL`. |

@@ -79,7 +79,8 @@ Before this runs, `classifySettlement` marks incoming deposits as `record_type =
 
 ## Detail panel (`TransactionDetail`, inside a `SlideOver`)
 
-- **Plaid-sourced transactions** (`source === 'plaid'`) are read-only except category and notes — no Edit button, edit-mode amount/date/merchant fields don't render. Delete still works (removes the row).
+- **Plaid-sourced transactions** (`source === 'plaid'`): amount, date and direction come from the bank and stay read-only (no Edit button). Category, notes and the **name** are editable. Delete still works (removes the row).
+- **Rename** (2026-12-03, every row): writes `transactions.custom_merchant` via `renameTransaction`. The list, detail, search, sort and linked-record views show the rename (`merchantDisplayName`); the detail panel shows the original as "Bank descriptor: …" and offers "Use bank name" to clear it. `merchant` itself is untouched, so Plaid sync can't undo a rename and matching logic keeps the real descriptor. Manual rows' Edit still edits `merchant` directly.
 - **Manual/CSV transactions**: Edit toggles a form (direction toggle Money In/Out, amount, date, merchant); Save calls `updateTransaction` from `mutations.ts`, which overwrites date/amount/merchant/type but passes through the *existing* category/notes unchanged (`scheduleCCategory: tx.schedule_c_category ?? null` — editing the amount does not let you also change category in the same save; that's a separate dropdown).
 - Notes field autosaves on blur if changed (`notesMutation`), not on every keystroke.
 - The detail-pane category dropdown is the same shared `CategoryDropdown` component as the list view, just absolutely positioned relative to the button instead of viewport-fixed.

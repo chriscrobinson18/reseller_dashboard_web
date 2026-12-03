@@ -75,6 +75,7 @@ export const SCHEDULE_C_EXPORT_HEADERS = [
 /** A sale as the ledger export reads it (Sales tab row). */
 export type SaleLedgerInput = SaleIncomeInput & {
   item_name?: string | null
+  custom_name?: string | null
   external_order_id?: string | null
 }
 /** A bundle as the ledger export reads it. */
@@ -149,7 +150,7 @@ export function scheduleCExportRows(
     if (s.deleted_at) continue
     const d = s.sold_at.slice(0, 10)
     const p = saleIncomeParts(s)
-    const name = s.item_name ?? 'Sale'
+    const name = s.custom_name?.trim() || s.item_name || 'Sale'
     const plat = s.platform ?? ''
     const ref = s.external_order_id ? `Order ${s.external_order_id}` : ''
     saleRow(d, 'Income', 'payout', name, plat, p.grossReceipts, ref)

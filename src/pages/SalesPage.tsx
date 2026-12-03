@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Plus, Link2, Pencil, Trash2, RotateCcw } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { getPeriodRange, type PeriodPreset } from '../lib/periods'
-import { formatUSD, formatDate, selectRange } from '../lib/utils'
+import { formatUSD, formatDate, selectRange, saleDisplayName } from '../lib/utils'
 import { deleteSale, resolveSaleRefund, type RefundOutcome } from '../lib/mutations'
 import PeriodPicker from '../components/PeriodPicker'
 import SlideOver from '../components/SlideOver'
@@ -282,8 +282,14 @@ function SaleDetail({ sale, netPayoutBySale, onLinkItem, onEdit, onDelete, onPro
       <div className="bg-gray-50 rounded-xl p-4">
         <div className="text-2xl font-bold text-gray-900 tabular-nums">{formatUSD(sale.sale_price)}</div>
         <div className="text-sm font-medium text-gray-700 mt-1">
-          {sale.items?.name ?? sale.item_name ?? <span className="text-gray-400 italic">Unlinked sale</span>}
+          {saleDisplayName(sale) ?? <span className="text-gray-400 italic">Unlinked sale</span>}
         </div>
+        {sale.custom_name && (sale.items?.name || sale.item_name) && (
+          <div className="text-xs text-gray-400 mt-0.5 break-words">
+            Original: {sale.items?.name ?? sale.item_name}
+            {sale.items?.name && sale.item_name && sale.item_name !== sale.items.name ? ` · listing: ${sale.item_name}` : ''}
+          </div>
+        )}
         <div className="flex items-center gap-2 mt-1.5 flex-wrap">
           <PlatformBadge platform={sale.platform} />
           {paymentMethodLabel(sale.payment_method) && (
@@ -545,6 +551,7 @@ export default function SalesPage() {
       return (
         // Both names: an unlinked sale (or one just unlinked) has only its
         // listing title in item_name, and must stay findable by it.
+        (s.custom_name ?? '').toLowerCase().includes(q) ||
         (s.items?.name ?? '').toLowerCase().includes(q) ||
         (s.item_name ?? '').toLowerCase().includes(q) ||
         (s.external_order_id ?? '').toLowerCase().includes(q) ||
@@ -726,7 +733,7 @@ export default function SalesPage() {
             <ul className="md:hidden divide-y divide-gray-100 bg-white">
               {filtered.map(sale => {
                 const payout = netPayoutFor(sale, netPayoutBySale)
-                const name = sale.items?.name ?? sale.item_name
+                const name = saleDisplayName(sale)
                 return (
                   <li
                     key={sale.id}
@@ -833,8 +840,10 @@ export default function SalesPage() {
                     <td className="px-4 py-2.5">
                       {sale.items?.name ? (
                         <>
-                          <div className="font-medium text-gray-900 truncate max-w-xs">{sale.items.name}</div>
-                          {sale.items.category && (
+                          <div className="font-medium text-gray-900 truncate max-w-xs">{saleDisplayName(sale)}</div>
+                          {sale.custom_name ? (
+                            <div className="text-xs text-gray-400 truncate max-w-xs">{sale.items.name}</div>
+                          ) : sale.items.category && (
                             <div className="text-xs text-gray-400">{sale.items.category}</div>
                           )}
                           {needsInventoryLink(sale) && (
@@ -848,7 +857,7 @@ export default function SalesPage() {
                         </>
                       ) : sale.item_name ? (
                         <div>
-                          <div className="font-medium text-gray-900 truncate max-w-xs">{needsInventoryLink(sale) && '⚠️ '}{sale.item_name}</div>
+                          <div className="font-medium text-gray-900 truncate max-w-xs">{needsInventoryLink(sale) && '⚠️ '}{saleDisplayName(sale)}</div>
                           {needsInventoryLink(sale) && (
                             <button
                               onClick={e => { e.stopPropagation(); setLinkSale(sale) }}

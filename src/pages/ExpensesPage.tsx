@@ -5,8 +5,8 @@ import { supabase } from '../lib/supabase'
 import { getPeriodRange, type PeriodPreset } from '../lib/periods'
 import { resolveCategory, isSaleDerivedTransaction } from '../lib/categories'
 import { parseSearchTerms, buildSearchIndex, matchesTerms } from '../lib/transactionSearch'
-import { formatUSD, formatDate, formatShortDate, selectRange } from '../lib/utils'
-import { updateTransaction, deleteTransaction, unpairNetZero } from '../lib/mutations'
+import { formatUSD, formatDate, formatShortDate, selectRange, merchantDisplayName } from '../lib/utils'
+import { updateTransaction, deleteTransaction, unpairNetZero, renameTransaction } from '../lib/mutations'
 import PeriodPicker from '../components/PeriodPicker'
 import CategoryBadge from '../components/CategoryBadge'
 import { ReviewBadge, ReviewControl } from '../components/ReviewMarker'
@@ -122,6 +122,15 @@ function TransactionDetail({ tx, onClose, onOpenTrade, onManage }: { tx: Transac
   const [eDirection, setEDirection] = useState<'expense' | 'income'>(tx.amount < 0 ? 'expense' : 'income')
   const [eMerchant, setEMerchant] = useState(tx.merchant ?? '')
 
+  // Rename (transactions.custom_merchant): works on bank rows too; sync never
+  // overwrites it and `merchant` keeps the bank descriptor for matching.
+  const [renaming, setRenaming] = useState(false)
+  const [rName, setRName] = useState('')
+  const renameMutation = useMutation({
+    mutationFn: (name: string | null) => renameTransaction(tx.id, name),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['transactions'] }); setRenaming(false) },
+  })
+
   const catMutation = useMutation({
     mutationFn: (cat: string | null) => updateCategory(tx.id, cat),
     onSuccess: () => qc.invalidateQueries({ queryKey: ['transactions'] }),
@@ -234,7 +243,7 @@ function TransactionDetail({ tx, onClose, onOpenTrade, onManage }: { tx: Transac
 
       {isPlaid && (
         <p className="text-xs text-gray-400">
-          Bank-synced transaction — fields are read-only (editable: category &amp; notes). Deleting removes it locally.
+          Bank-synced transaction: amount and date come from the bank (editable: name, category &amp; notes). Deleting removes it locally.
         </p>
       )}
 
@@ -293,11 +302,11 @@ function TransactionDetail({ tx, onClose, onOpenTrade, onManage }: { tx: Transac
                     rel="noopener noreferrer"
                     className="text-sm font-medium text-gray-900 hover:underline inline-flex items-center gap-1"
                   >
-                    {tx.merchant || '—'}
+                    {merchantDisplayName(tx) || '—'}
                     <ExternalLink size={12} className="text-gray-400" />
                   </a>
                 ) : (
-                  <span className="text-sm font-medium text-gray-900">{tx.merchant || '—'}</span>
+                  <span className="text-sm font-medium text-gray-900">{merchantDisplayName(tx) || '—'}</span>
                 )}
                 {tx.pending && (
                   <span className="text-xs font-medium px-2 py-0.5 rounded-full border bg-amber-50 text-amber-700 border-amber-200">
@@ -319,6 +328,32 @@ function TransactionDetail({ tx, onClose, onOpenTrade, onManage }: { tx: Transac
               {tx.pending && (
                 <div className="text-xs text-gray-400 mt-0.5">Will finalize within a few days.</div>
               )}
+              {tx.custom_merchant && tx.merchant && (
+                <div className="text-xs text-gray-400 mt-0.5 break-words">{isPlaid ? 'Bank descriptor' : 'Original'}: {tx.merchant}</div>
+              )}
+              {renaming ? (
+                <form
+                  className="mt-2 flex gap-1.5"
+                  onSubmit={e => { e.preventDefault(); renameMutation.mutate(rName.trim() && rName.trim() !== tx.merchant ? rName : null) }}
+                >
+                  <input autoFocus value={rName} onChange={e => setRName(e.target.value)} placeholder={tx.merchant ?? 'Name'}
+                    className="min-w-0 flex-1 border border-gray-200 rounded-lg px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-gray-900" />
+                  <button type="submit" disabled={renameMutation.isPending} className="px-2.5 py-1 rounded-lg bg-gray-900 text-white text-xs font-medium disabled:opacity-50">Save</button>
+                  <button type="button" onClick={() => setRenaming(false)} className="px-2 py-1 text-xs text-gray-500">Cancel</button>
+                </form>
+              ) : (
+                <div className="mt-1 flex gap-3 text-xs">
+                  <button type="button" onClick={() => { setRName(merchantDisplayName(tx) ?? ''); setRenaming(true) }} className="text-blue-600 hover:text-blue-800 font-medium">
+                    Rename
+                  </button>
+                  {tx.custom_merchant && (
+                    <button type="button" disabled={renameMutation.isPending} onClick={() => renameMutation.mutate(null)} className="text-gray-500 hover:text-gray-700">
+                      Use {isPlaid ? 'bank' : 'original'} name
+                    </button>
+                  )}
+                </div>
+              )}
+              {renameMutation.error && <div className="text-xs text-red-600 mt-1">{(renameMutation.error as Error).message}</div>}
             </div>
           </div>
         </div>
@@ -752,7 +787,7 @@ export default function ExpensesPage() {
     withKey.sort((a, b) => {
       const cmp = sortField === 'date' ? (a.t.date < b.t.date ? -1 : a.t.date > b.t.date ? 1 : 0)
         : sortField === 'amount' ? a.t.amount - b.t.amount
-        : (a.t.merchant ?? '').localeCompare(b.t.merchant ?? '')
+        : (merchantDisplayName(a.t) ?? '').localeCompare(merchantDisplayName(b.t) ?? '')
       return cmp !== 0 ? cmp * dir : a.i - b.i
     })
     return withKey.map(({ t }) => t)
@@ -1073,7 +1108,7 @@ export default function ExpensesPage() {
                     <div className="min-w-0 flex-1">
                       <div className="flex items-baseline justify-between gap-2">
                         <div className="min-w-0 flex-1 text-sm font-medium text-gray-900 truncate">
-                          {tx.merchant || <span className="text-gray-400">—</span>}
+                          {merchantDisplayName(tx) || <span className="text-gray-400">—</span>}
                         </div>
                         <div className={`shrink-0 text-sm font-semibold tabular-nums ${isExpense ? 'text-red-500' : 'text-green-600'}`}>
                           {isExpense ? '-' : '+'}{formatUSD(Math.abs(tx.amount))}
@@ -1162,7 +1197,7 @@ export default function ExpensesPage() {
                       <td className="px-4 py-2.5">
                         <div className="flex items-center gap-1.5 font-medium text-gray-900 text-sm">
                           <span className="truncate max-w-xs">
-                            {tx.merchant || <span className="text-gray-400">—</span>}
+                            {merchantDisplayName(tx) || <span className="text-gray-400">—</span>}
                           </span>
                           {tx.is_non_cash && (
                             <span className="inline-block px-1.5 py-0.5 text-[10px] font-medium bg-gray-200 text-gray-700 rounded shrink-0">
