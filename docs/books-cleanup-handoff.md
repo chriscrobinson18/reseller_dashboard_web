@@ -104,6 +104,8 @@ Counts only; backups of every change were kept privately.
 
 - **2026-12-03** — Stage 5 (2025 manual sales) completed from the owner's 2025 sheet, owner-approved, counts only: 77 more sales recorded (cash, wire, Apple Cash, the held Venmo / Zelle / Cash App lines, and zero-cost household items the owner chose to report as business sales); one split payment (cash + Cash App) where that makes the wallet deposit tie; one Zelle sale recorded at the amount received rather than the sheet's price; 2 more Venmo cash-outs re-tagged `transfer` → `settlement`. Not added: a $0 row (owner: a card break, i.e. a breakdown for Stage 7, not a sale) and the sheet's TCGplayer payout summaries (the app's imported orders cover them and more). Re-run of the sheet-vs-app comparison: every 2025 eBay, Amazon, PayPal, wallet, cash, wire and auction-house line is in the app, apart from those two deliberate exclusions. Every row `ai_reviewed`; per-payment-method totals and payout rows matched the plan.
 
+- **2026-12-03** — Owner correction: two 2025 sheet lines for one Charizard X UPC (half cash, half Zelle) merged into one sale with a split payment (cash + Zelle); the duplicate sale soft-deleted with its payout row. 2025 manual sales 126 → 125; total unchanged.
+
 ## Next
 
 See [books-next-steps.md](books-next-steps.md) (the working checklist) and TASKS.md "Books cleanup": Phase 2 (classify wallet deposits), Phase 3 (missing sales), Phase 4 (missing expenses), Phase 5 (year-end inventory values), Phase 6 (close each year and hand to the preparer).

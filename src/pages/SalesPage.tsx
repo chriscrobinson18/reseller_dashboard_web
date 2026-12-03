@@ -20,7 +20,7 @@ import type { Sale } from '../lib/types'
 import { fetchAllRows } from '../lib/fetchAll'
 import { fetchDirectCosts } from '../lib/directCosts'
 import SaleInventoryBox from '../components/SaleInventoryBox'
-import { unitsTaken, needsInventoryLink, isKeptLinkNeeded } from '../lib/saleInventory'
+import { unitsTaken, needsInventoryLink, isKeptLinkNeeded, saleAttention, ATTENTION_LABELS, type AttentionReason } from '../lib/saleInventory'
 import LinkedRecords from '../components/LinkedRecords'
 import { useDeepLink } from '../lib/nav'
 import TradeDetailSlideOver from '../components/TradeDetailSlideOver'
@@ -428,6 +428,18 @@ function SaleDetail({ sale, netPayoutBySale, onLinkItem, onEdit, onDelete, onPro
   )
 }
 
+/** Why a row is listed under "Needs attention" (shown only while that filter is on). */
+function AttentionChips({ reasons }: { reasons: AttentionReason[] }) {
+  if (!reasons.length) return null
+  return (
+    <div className="mt-1 flex flex-wrap gap-1">
+      {reasons.map(r => (
+        <span key={r} className="px-1.5 py-0.5 text-[10px] font-medium rounded bg-amber-100 text-amber-800">{ATTENTION_LABELS[r]}</span>
+      ))}
+    </div>
+  )
+}
+
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
 export default function SalesPage() {
@@ -435,6 +447,8 @@ export default function SalesPage() {
   const [search, setSearch] = useState('')
   const [platformFilter, setPlatformFilter] = useState<string | null>(null)
   const [returnFilter, setReturnFilter] = useState<'all' | 'none' | 'has_return' | 'units_out' | 'unconfirmed'>('all')
+  // 'any' = at least one reason (saleAttention in lib/saleInventory.ts).
+  const [attentionFilter, setAttentionFilter] = useState<'all' | 'any' | AttentionReason>('all')
   // Bulk "what happened?" on fully refunded sales (resolve_sale_refund).
   const [pickedIds, setPickedIds] = useState<Set<string>>(new Set())
   const [pickAnchor, setPickAnchor] = useState<string | null>(null)
@@ -501,6 +515,18 @@ export default function SalesPage() {
     return [...seen].sort()
   }, [sales])
 
+  // Attention reasons per sale, and how many sales have each (counts follow
+  // the loaded period or search, not the other filters).
+  const attentionBySale = useMemo(() => new Map(sales.map(s => [s.id, saleAttention(s)])), [sales])
+  const attentionCounts = useMemo(() => {
+    const c: Record<'any' | AttentionReason, number> = { any: 0, needs_link: 0, partly_covered: 0, refund_unconfirmed: 0, no_payment_method: 0 }
+    for (const reasons of attentionBySale.values()) {
+      if (reasons.length) c.any++
+      for (const r of reasons) c[r]++
+    }
+    return c
+  }, [attentionBySale])
+
   const filtered = useMemo(() => {
     return sales.filter(s => {
       if (platformFilter && s.platform !== platformFilter) return false
@@ -510,6 +536,10 @@ export default function SalesPage() {
       if (returnFilter === 'has_return' && !hasReturn) return false
       if (returnFilter === 'units_out' && !(s.return_status === 'full' && unitsTaken(s) > 0)) return false
       if (returnFilter === 'unconfirmed' && !(s.return_status === 'full' && !s.trade_id && unitsTaken(s) === 0 && s.inventory_status !== 'reconciled')) return false
+      if (attentionFilter !== 'all') {
+        const reasons = attentionBySale.get(s.id) ?? []
+        if (attentionFilter === 'any' ? reasons.length === 0 : !reasons.includes(attentionFilter)) return false
+      }
       if (!searching) return true
       const q = searchTerm
       return (
@@ -524,7 +554,7 @@ export default function SalesPage() {
         formatPaymentSplits(s.payments).toLowerCase().includes(q)
       )
     })
-  }, [sales, searching, searchTerm, platformFilter, returnFilter])
+  }, [sales, searching, searchTerm, platformFilter, returnFilter, attentionFilter, attentionBySale])
 
   const totalRevenue = filtered
     .filter(s => s.return_status !== 'full')
@@ -537,7 +567,7 @@ export default function SalesPage() {
 
   // Bulk resolve: only fully refunded, non-trade sales can be picked.
   const pickable = useMemo(() => filtered.filter(s => s.return_status === 'full' && !s.trade_id), [filtered])
-  const pickSig = `${range.start}|${range.end}|${search}|${platformFilter}|${returnFilter}`
+  const pickSig = `${range.start}|${range.end}|${search}|${platformFilter}|${returnFilter}|${attentionFilter}`
   const [lastPickSig, setLastPickSig] = useState(pickSig)
   if (pickSig !== lastPickSig) { setLastPickSig(pickSig); setPickedIds(new Set()); setPickAnchor(null) }
   function togglePick(id: string, shiftKey: boolean) {
@@ -586,13 +616,17 @@ export default function SalesPage() {
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
               <span className="text-gray-500">{formatUSD(totalRevenue)} revenue</span>
               {needsLink > 0 && (
-                <span className="bg-amber-100 text-amber-700 px-2 py-0.5 rounded-full text-xs font-medium">
+                <button
+                  type="button"
+                  onClick={() => setAttentionFilter('needs_link')}
+                  className="bg-amber-100 text-amber-700 px-2 py-0.5 rounded-full text-xs font-medium hover:bg-amber-200"
+                >
                   {needsLink} need inventory link
-                </span>
+                </button>
               )}
             </div>
           </div>
-          <PeriodPicker value={period} onChange={p => { setPeriod(p); setPlatformFilter(null); setReturnFilter('all') }} />
+          <PeriodPicker value={period} onChange={p => { setPeriod(p); setPlatformFilter(null); setReturnFilter('all'); setAttentionFilter('all') }} />
           <div className="grid grid-cols-2 gap-2 md:flex md:items-center">
             <input
               value={search}
@@ -623,6 +657,18 @@ export default function SalesPage() {
               <option value="has_return">Has return</option>
               <option value="units_out">Refunded, units still out</option>
               <option value="unconfirmed">Refunded, not yet confirmed</option>
+            </select>
+            <select
+              value={attentionFilter}
+              onChange={e => setAttentionFilter(e.target.value as 'all' | 'any' | AttentionReason)}
+              aria-label="Needs attention"
+              className={`min-w-0 border rounded-lg px-2 py-1.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-gray-900 ${attentionFilter === 'all' ? 'border-gray-200 text-gray-700' : 'border-amber-400 text-amber-800'}`}
+            >
+              <option value="all">All sales</option>
+              <option value="any">Needs attention ({attentionCounts.any})</option>
+              {(Object.keys(ATTENTION_LABELS) as AttentionReason[]).map(r => (
+                <option key={r} value={r}>{ATTENTION_LABELS[r]} ({attentionCounts[r]})</option>
+              ))}
             </select>
             <div className="hidden md:block md:flex-1" />
             <button
@@ -697,6 +743,7 @@ export default function SalesPage() {
                           {!sale.items?.name && sale.item_name && needsInventoryLink(sale) && '⚠️ '}
                           {name ?? <span className="text-gray-400">No item linked</span>}
                         </div>
+                        {attentionFilter !== 'all' && <AttentionChips reasons={attentionBySale.get(sale.id) ?? []} />}
                         <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-gray-500">
                           <span className="tabular-nums">{sale.sold_at.slice(0, 10)}</span>
                           {sale.quantity !== 1 && <span>· Qty {sale.quantity}</span>}
@@ -821,6 +868,7 @@ export default function SalesPage() {
                       ) : (
                         <span className="text-gray-400 text-xs">No item (refunded)</span>
                       )}
+                      {attentionFilter !== 'all' && <AttentionChips reasons={attentionBySale.get(sale.id) ?? []} />}
                     </td>
                     <td className="px-4 py-2.5">
                       {sale.trade_id ? (
