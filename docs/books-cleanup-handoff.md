@@ -106,6 +106,8 @@ Counts only; backups of every change were kept privately.
 
 - **2026-12-03** — Owner correction: two 2025 sheet lines for one Charizard X UPC (half cash, half Zelle) merged into one sale with a split payment (cash + Zelle); the duplicate sale soft-deleted with its payout row. 2025 manual sales 126 → 125; total unchanged.
 
+- **2026-12-03** — Owner correction: a 2025 single sale that was really one order of two items converted to a bundle (old sale soft-deleted with its payout row; bundle with two lines priced by that week's sale prices, each linked oldest-lot-first; one bundle payout row). Total and payment rail unchanged; the wallet deposit still ties.
+
 ## Next
 
 See [books-next-steps.md](books-next-steps.md) (the working checklist) and TASKS.md "Books cleanup": Phase 2 (classify wallet deposits), Phase 3 (missing sales), Phase 4 (missing expenses), Phase 5 (year-end inventory values), Phase 6 (close each year and hand to the preparer).
