@@ -110,6 +110,8 @@ Counts only; backups of every change were kept privately.
 
 - **2026-12-03** — Owner-directed: two items with the same name (one sealed ETB product) merged; the duplicate's 1 lot and 1 sale moved to the kept item, duplicate soft-deleted. Lots, units, on-hand units and lot cost identical before and after. Also restored one lot the owner deleted by mistake (its charge funding and sale link were intact).
 
+- **2026-12-03** — Rename release: migration `20261203130000_custom_names.sql` (two additive nullable columns, `sales.custom_name` and `transactions.custom_merchant`) applied before the app release; verified present, no existing rows changed. App released (`main` fast-forwarded). Edit Sale → Name; Expenses → Rename (bank rows included).
+
 ## Next
 
 See [books-next-steps.md](books-next-steps.md) (the working checklist) and TASKS.md "Books cleanup": Phase 2 (classify wallet deposits), Phase 3 (missing sales), Phase 4 (missing expenses), Phase 5 (year-end inventory values), Phase 6 (close each year and hand to the preparer).
