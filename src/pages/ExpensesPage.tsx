@@ -1,6 +1,8 @@
 import { useState, useMemo, useEffect, useDeferredValue, useRef } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Search, Filter, ChevronDown, Plus, Pencil, Trash2, Tag, X, ExternalLink, ArrowUp, ArrowDown, Lock, Scale } from 'lucide-react'
+import { Search, Filter, ChevronDown, Plus, Pencil, Trash2, Tag, X, ExternalLink, Lock, Scale } from 'lucide-react'
+import { SortableTh } from '../components/SortableTh'
+import { useSort, sortRows } from '../lib/sortRows'
 import { supabase } from '../lib/supabase'
 import { getPeriodRange, type PeriodPreset } from '../lib/periods'
 import { resolveCategory, isSaleDerivedTransaction } from '../lib/categories'
@@ -74,31 +76,6 @@ async function bulkUpdateCategory(ids: string[], category: string | null) {
 }
 
 // ─── Sortable column header ──────────────────────────────────────────────────
-
-function SortableTh({ field, label, width, align, sortField, sortDir, onSort }: {
-  field: 'date' | 'amount' | 'merchant'
-  label: string
-  width?: string
-  align?: 'left' | 'right'
-  sortField: 'date' | 'amount' | 'merchant'
-  sortDir: 'asc' | 'desc'
-  onSort: (field: 'date' | 'amount' | 'merchant') => void
-}) {
-  const active = sortField === field
-  const Icon = sortDir === 'asc' ? ArrowUp : ArrowDown
-  return (
-    <th className={`px-4 py-2.5 text-xs font-medium text-gray-500 ${width ?? ''} ${align === 'right' ? 'text-right' : 'text-left'}`}>
-      <button
-        type="button"
-        onClick={() => onSort(field)}
-        className={`inline-flex items-center gap-1 hover:text-gray-900 transition-colors ${active ? 'text-gray-900' : ''} ${align === 'right' ? 'flex-row-reverse' : ''}`}
-      >
-        {label}
-        {active && <Icon size={11} />}
-      </button>
-    </th>
-  )
-}
 
 // ─── Transaction detail slide-over ───────────────────────────────────────────
 
@@ -585,6 +562,8 @@ function LoadMoreSentinel({ onVisible, pageKey }: { onVisible: () => void; pageK
   return <div ref={ref} aria-hidden className="h-px" />
 }
 
+type TxSortField = 'date' | 'amount' | 'merchant' | 'category' | 'account'
+
 export default function ExpensesPage() {
   const [period, setPeriod] = useState<PeriodPreset>('ytd')
   const [search, setSearch] = useState('')
@@ -621,8 +600,7 @@ export default function ExpensesPage() {
   // Last checkbox clicked: the anchor for shift-click range selection.
   const [selectAnchorId, setSelectAnchorId] = useState<string | null>(null)
   const [showBulkCat, setShowBulkCat] = useState(false)
-  const [sortField, setSortField] = useState<'date' | 'amount' | 'merchant'>('date')
-  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc')
+  const { sortField, sortDir, toggleSort, setSortField, setSortDir } = useSort<TxSortField>('date', 'desc', ['merchant', 'category', 'account'])
 
   const qc = useQueryClient()
   const { data: customsAll = [] } = useCustomCategories()
@@ -781,26 +759,16 @@ export default function ExpensesPage() {
   // Sorted view of the filtered set. Default (date, desc) matches the
   // server's own `.order('date', { ascending: false })`, so leaving sort
   // untouched looks identical to before this existed.
-  const sorted = useMemo(() => {
-    const dir = sortDir === 'asc' ? 1 : -1
-    const withKey = filtered.map((t, i) => ({ t, i })) // stable tiebreak on original order
-    withKey.sort((a, b) => {
-      const cmp = sortField === 'date' ? (a.t.date < b.t.date ? -1 : a.t.date > b.t.date ? 1 : 0)
-        : sortField === 'amount' ? a.t.amount - b.t.amount
-        : (merchantDisplayName(a.t) ?? '').localeCompare(merchantDisplayName(b.t) ?? '')
-      return cmp !== 0 ? cmp * dir : a.i - b.i
-    })
-    return withKey.map(({ t }) => t)
-  }, [filtered, sortField, sortDir])
-
-  function toggleSort(field: 'date' | 'amount' | 'merchant') {
-    if (field === sortField) {
-      setSortDir(d => (d === 'asc' ? 'desc' : 'asc'))
-    } else {
-      setSortField(field)
-      setSortDir(field === 'merchant' ? 'asc' : 'desc')
+  const sorted = useMemo(() => sortRows(filtered, (t): string | number | null => {
+    switch (sortField) {
+      case 'date': return t.date
+      case 'amount': return t.amount
+      case 'merchant': return merchantDisplayName(t)
+      case 'category': return t.schedule_c_category ? resolveCategory(t.schedule_c_category, customsAll)?.label ?? t.schedule_c_category : null
+      case 'account': return t.account_display || t.platform || null
     }
-  }
+  }, sortDir), [filtered, sortField, sortDir, customsAll])
+
 
   // Trade-linked transactions have locked categories (edited via the trade),
   // so they're excluded from bulk selection.
@@ -1024,7 +992,7 @@ export default function ExpensesPage() {
             <select
               value={`${sortField}:${sortDir}`}
               onChange={e => {
-                const [f, d] = e.target.value.split(':') as ['date' | 'amount' | 'merchant', 'asc' | 'desc']
+                const [f, d] = e.target.value.split(':') as [TxSortField, 'asc' | 'desc']
                 setSortField(f); setSortDir(d)
               }}
               aria-label="Sort"
@@ -1036,6 +1004,8 @@ export default function ExpensesPage() {
               <option value="amount:asc">Amount: low → high</option>
               <option value="merchant:asc">Merchant A–Z</option>
               <option value="merchant:desc">Merchant Z–A</option>
+              <option value="category:asc">Category A–Z</option>
+              <option value="account:asc">Account A–Z</option>
             </select>
             <button
               onClick={() => setShowSaleLinked(!showSaleLinked)}
@@ -1164,11 +1134,11 @@ export default function ExpensesPage() {
                       className="align-middle accent-gray-900 disabled:opacity-40"
                     />
                   </th>
-                  <SortableTh field="date" label="Date" width="w-24" sortField={sortField} sortDir={sortDir} onSort={toggleSort} />
+                  <SortableTh field="date" label="Date" className="w-24" sortField={sortField} sortDir={sortDir} onSort={toggleSort} />
                   <SortableTh field="merchant" label="Merchant / Notes" sortField={sortField} sortDir={sortDir} onSort={toggleSort} />
-                  <th className="text-left px-4 py-2.5 text-xs font-medium text-gray-500 w-44">Category</th>
-                  <th className="text-left px-4 py-2.5 text-xs font-medium text-gray-500 w-28">Account</th>
-                  <SortableTh field="amount" label="Amount" width="w-28" align="right" sortField={sortField} sortDir={sortDir} onSort={toggleSort} />
+                  <SortableTh field="category" label="Category" className="w-44" sortField={sortField} sortDir={sortDir} onSort={toggleSort} />
+                  <SortableTh field="account" label="Account" className="w-28" sortField={sortField} sortDir={sortDir} onSort={toggleSort} />
+                  <SortableTh field="amount" label="Amount" className="w-28" align="right" sortField={sortField} sortDir={sortDir} onSort={toggleSort} />
                 </tr>
               </thead>
               <tbody>

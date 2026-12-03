@@ -18,6 +18,9 @@ The footer count reflects the active view — items in By Item, lots in By Date.
 
 ## List view (By Item)
 
+- **Sorting (2026-12-03): By Item: Item, Category, In Stock, Value at Cost, Avg Cost, Lots (default A→Z). By Date: Date, Item, Purchased, Remaining, Unit Cost, Lot Cost, Purchase Tx (default newest first). every column header sorts (click again to reverse) via the shared `SortableTh` (`src/components/SortableTh.tsx`) and `sortRows` / `useSort` (`src/lib/sortRows.ts`): stable, number-aware text ("Box 2" before "Box 10"), empty values last; text columns start A→Z, numbers and dates high→low. Phones get a Sort dropdown instead of headers. The default order is unchanged.**
+
+
 - Expandable rows (`expandedIds: Set<string>`, click anywhere on the item row to toggle) revealing a sub-table of that item's lots.
 - Header totals: item count, total units in stock (sum across ALL items' lots, not just filtered/visible ones), total value at cost.
 - Per-item row: name, category (free-text product category — NOT a Schedule C category), units in stock, value at cost, avg cost, lot count, expand chevron. "Sold out" label when `unitsInStock === 0`.

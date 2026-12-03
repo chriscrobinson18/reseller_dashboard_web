@@ -6,6 +6,8 @@ import { getPeriodRange, type PeriodPreset } from '../lib/periods'
 import { formatUSD, formatDate, selectRange, saleDisplayName } from '../lib/utils'
 import { deleteSale, resolveSaleRefund, type RefundOutcome } from '../lib/mutations'
 import PeriodPicker from '../components/PeriodPicker'
+import { SortableTh } from '../components/SortableTh'
+import { useSort, sortRows } from '../lib/sortRows'
 import SlideOver from '../components/SlideOver'
 import { ReviewBadge, ReviewControl } from '../components/ReviewMarker'
 import ConfirmDialog from '../components/ConfirmDialog'
@@ -448,12 +450,22 @@ function AttentionChips({ reasons }: { reasons: AttentionReason[] }) {
 
 // ─── Page ─────────────────────────────────────────────────────────────────────
 
+type SaleSortField = 'date' | 'item' | 'platform' | 'qty' | 'price' | 'net' | 'status'
+
+/** Status column order: problems first when sorted high→low. */
+function saleStatusKey(s: Sale): string {
+  const inv = s.inventory_status === 'oversold' ? 'Oversold' : s.inventory_status === 'reconciled' ? 'Reconciled' : 'OK'
+  const ret = s.return_status === 'full' ? ' · Returned' : s.return_status === 'partial' ? ' · Partial Return' : ''
+  return inv + ret
+}
+
 export default function SalesPage() {
   const [period, setPeriod] = useState<PeriodPreset>('ytd')
   const [search, setSearch] = useState('')
   const [platformFilter, setPlatformFilter] = useState<string | null>(null)
   const [returnFilter, setReturnFilter] = useState<'all' | 'none' | 'has_return' | 'units_out' | 'unconfirmed'>('all')
   // 'any' = at least one reason (saleAttention in lib/saleInventory.ts).
+  const { sortField, sortDir, toggleSort, setSortField, setSortDir } = useSort<SaleSortField>('date', 'desc', ['item', 'platform', 'status'])
   const [attentionFilter, setAttentionFilter] = useState<'all' | 'any' | AttentionReason>('all')
   // Bulk "what happened?" on fully refunded sales (resolve_sale_refund).
   const [pickedIds, setPickedIds] = useState<Set<string>>(new Set())
@@ -563,6 +575,20 @@ export default function SalesPage() {
     })
   }, [sales, searching, searchTerm, platformFilter, returnFilter, attentionFilter, attentionBySale])
 
+  // Sorted view of the filtered list. Default (date, newest first) matches
+  // the server order, so an untouched sort looks the same as before.
+  const sorted = useMemo(() => sortRows(filtered, (s): string | number | null => {
+    switch (sortField) {
+      case 'date': return s.sold_at
+      case 'item': return saleDisplayName(s)
+      case 'platform': return s.platform ?? null
+      case 'qty': return s.quantity
+      case 'price': return s.sale_price
+      case 'net': return netPayoutFor(s, netPayoutBySale)
+      case 'status': return saleStatusKey(s)
+    }
+  }, sortDir), [filtered, sortField, sortDir, netPayoutBySale])
+
   const totalRevenue = filtered
     .filter(s => s.return_status !== 'full')
     .reduce((sum, s) => {
@@ -579,7 +605,7 @@ export default function SalesPage() {
   if (pickSig !== lastPickSig) { setLastPickSig(pickSig); setPickedIds(new Set()); setPickAnchor(null) }
   function togglePick(id: string, shiftKey: boolean) {
     const pickableIds = new Set(pickable.map(s => s.id))
-    setPickedIds(prev => selectRange(filtered.map(s => s.id), prev, shiftKey ? pickAnchor : null, id, rid => pickableIds.has(rid)))
+    setPickedIds(prev => selectRange(sorted.map(s => s.id), prev, shiftKey ? pickAnchor : null, id, rid => pickableIds.has(rid)))
     setPickAnchor(id)
   }
   const allPicked = pickable.length > 0 && pickable.every(s => pickedIds.has(s.id))
@@ -677,6 +703,24 @@ export default function SalesPage() {
                 <option key={r} value={r}>{ATTENTION_LABELS[r]} ({attentionCounts[r]})</option>
               ))}
             </select>
+            {/* Phones have no column headers: sort lives here. */}
+            <select
+              value={`${sortField}:${sortDir}`}
+              onChange={e => { const [f, d] = e.target.value.split(':') as [SaleSortField, 'asc' | 'desc']; setSortField(f); setSortDir(d) }}
+              aria-label="Sort"
+              className="md:hidden min-w-0 border border-gray-200 rounded-lg px-2 py-1.5 text-sm text-gray-700 bg-white focus:outline-none focus:ring-2 focus:ring-gray-900"
+            >
+              <option value="date:desc">Newest first</option>
+              <option value="date:asc">Oldest first</option>
+              <option value="price:desc">Price: high → low</option>
+              <option value="price:asc">Price: low → high</option>
+              <option value="net:desc">Net payout: high → low</option>
+              <option value="net:asc">Net payout: low → high</option>
+              <option value="item:asc">Item A–Z</option>
+              <option value="platform:asc">Platform A–Z</option>
+              <option value="qty:desc">Quantity: most first</option>
+              <option value="status:asc">Status</option>
+            </select>
             <div className="hidden md:block md:flex-1" />
             <button
               onClick={() => setShowRecordSale(true)}
@@ -731,7 +775,7 @@ export default function SalesPage() {
             )}
             {/* Phones: one tappable card per sale */}
             <ul className="md:hidden divide-y divide-gray-100 bg-white">
-              {filtered.map(sale => {
+              {sorted.map(sale => {
                 const payout = netPayoutFor(sale, netPayoutBySale)
                 const name = saleDisplayName(sale)
                 return (
@@ -812,17 +856,17 @@ export default function SalesPage() {
                         onChange={() => setPickedIds(allPicked ? new Set() : new Set(pickable.map(s => s.id)))} />
                     )}
                   </th>
-                  <th className="text-left px-4 py-2.5 text-xs font-medium text-gray-500 w-24">Date</th>
-                  <th className="text-left px-4 py-2.5 text-xs font-medium text-gray-500">Item</th>
-                  <th className="text-left px-4 py-2.5 text-xs font-medium text-gray-500 w-24">Platform</th>
-                  <th className="text-center px-4 py-2.5 text-xs font-medium text-gray-500 w-16">Qty</th>
-                  <th className="text-right px-4 py-2.5 text-xs font-medium text-gray-500 w-24">Price</th>
-                  <th className="text-right px-4 py-2.5 text-xs font-medium text-gray-500 w-24">Net Payout</th>
-                  <th className="text-left px-4 py-2.5 text-xs font-medium text-gray-500 w-24">Status</th>
+                  <SortableTh field="date" label="Date" className="w-24" sortField={sortField} sortDir={sortDir} onSort={toggleSort} />
+                  <SortableTh field="item" label="Item" sortField={sortField} sortDir={sortDir} onSort={toggleSort} />
+                  <SortableTh field="platform" label="Platform" className="w-24" sortField={sortField} sortDir={sortDir} onSort={toggleSort} />
+                  <SortableTh field="qty" label="Qty" align="center" className="w-16" sortField={sortField} sortDir={sortDir} onSort={toggleSort} />
+                  <SortableTh field="price" label="Price" align="right" className="w-24" sortField={sortField} sortDir={sortDir} onSort={toggleSort} />
+                  <SortableTh field="net" label="Net Payout" align="right" className="w-24" sortField={sortField} sortDir={sortDir} onSort={toggleSort} />
+                  <SortableTh field="status" label="Status" className="w-24" sortField={sortField} sortDir={sortDir} onSort={toggleSort} />
                 </tr>
               </thead>
               <tbody>
-                {filtered.map(sale => (
+                {sorted.map(sale => (
                   <tr
                     key={sale.id}
                     className={`data-row border-b border-gray-100 ${selected?.id === sale.id ? 'selected' : ''}`}

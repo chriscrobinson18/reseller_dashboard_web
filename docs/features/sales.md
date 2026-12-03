@@ -4,6 +4,9 @@ The relational centerpiece of the app — every sale here can cascade into `tran
 
 ## List view
 
+- **Sorting (2026-12-03): Date, Item (display name), Platform, Qty, Price, Net Payout, Status. every column header sorts (click again to reverse) via the shared `SortableTh` (`src/components/SortableTh.tsx`) and `sortRows` / `useSort` (`src/lib/sortRows.ts`): stable, number-aware text ("Box 2" before "Box 10"), empty values last; text columns start A→Z, numbers and dates high→low. Phones get a Sort dropdown instead of headers. The default order is unchanged.** Shift-click range selection follows the sorted order.
+
+
 - `fetchSales(start, end)` joins `items(id,name,category)` and `inventory_movements(id,quantity,inventory_lots(unit_cost,item_id))`, excludes soft-deleted, `.limit(2000)`. It also issues a second query for every `transactions` row with `related_sale_id` in the visible sale IDs and sums by sale, returning `{ sales, netPayoutBySale }`.
 - Search filters client-side over item name, `external_order_id`, and `platform`.
 - Header shows total revenue (net of partial-return refunds, full returns excluded — same formula as Dashboard) and a "needs inventory link" count (`needsInventoryLink`).

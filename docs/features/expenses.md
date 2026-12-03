@@ -4,6 +4,9 @@ Transaction list + editing surface. The only page where `transactions` rows are 
 
 ## List view
 
+- **Sorting (2026-12-03): Date, Merchant (display name), Category (label), Account, Amount. every column header sorts (click again to reverse) via the shared `SortableTh` (`src/components/SortableTh.tsx`) and `sortRows` / `useSort` (`src/lib/sortRows.ts`): stable, number-aware text ("Box 2" before "Box 10"), empty values last; text columns start A→Z, numbers and dates high→low. Phones get a Sort dropdown instead of headers. The default order is unchanged.**
+
+
 - Fetches via local `fetchTransactions(start, end)` (same shape as Dashboard's copy, separately defined — see [architecture.md](../architecture.md)).
 - **Toolbar layout** (2026-11-20), in three layers: (1) date presets (`PeriodPicker`); (2) a full-width search box (on phones, with the Filters toggle beside it); (3) the remaining filters, which wrap onto more lines as needed: category, direction, source, account, inventory, review, Sale rows, Net-zero rows, and the Transactions / Net-zero pairs view switch. **Add** sits in the header next to the in/out totals.
 - Client-side filters (all `useMemo`'d together): text search over `transactionHaystack(t, customs)` (see below), category dropdown filter (exact match on `schedule_c_category`), direction filter (income/expense), source filter (Plaid/manual), a per-account `<select>` (options derived from `plaid_account_id`/`account_display` pairs seen in the current period; auto-cleared if the selected account has no rows left after a period change), and a "Sale rows" toggle (`showSaleLinked`) that by default **hides** rows where `related_sale_id` is set or `source === 'csv_import'` — these are the auto-created payout/fee/shipping rows from `recordSale` (see [data-flows.md](../data-flows.md)).
