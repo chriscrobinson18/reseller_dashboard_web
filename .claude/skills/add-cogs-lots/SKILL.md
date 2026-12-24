@@ -84,6 +84,21 @@ For each remaining charge, search Gmail. Card charges usually post 0–5 days af
 - Start narrow: `from:<retailer domain or name> after:<date − 10 days> before:<date + 3 days>`, plus the exact total, e.g. `"123.45"`.
 - Then widen: drop the amount, widen the window to −30/+7 days, and try "order", "receipt", "confirmation" or "shipped".
 - Open the candidate thread and read the **order total**, the **line items** (name, quantity, unit price or line subtotal) and the **order date**.
+- **Plain text missing the items?** Some big-box retailers' confirmations show only "N items" and the total in plain text, and some show only a "view full message" link. Then fetch the message with `get_message` using `messageFormat: FULL_CONTENT`. The result is too large to return, so it's saved to a file. Parse its `htmlBody` with a short script run with `python3 -I` instead of reading it:
+  - **image `alt` text** often carries the line, e.g. `alt="quantity 2 item <product name>"` or `alt="Product Image For: <product name>"`;
+  - strip tags and search the text for `Qty`, `Model #`, `Subtotal` and `$` amounts to get each line's price and the total;
+  - one email per order; a thread can hold several orders, so read each message, not just the first.
+  Example extraction: `re.findall(r'alt="([^"]*)"', html)`, keeping the alts that contain "quantity" or "Product Image".
+  - **These emails often give only the order total, no per-line prices.** For a multi-item order, take each line's price from a single-item order of the same product (the most reliable source), or from the owner. Don't guess an even split; flag the order instead.
+- **Amazon** (backtested on ~20 orders): HTML adds nothing. Read the plain text with `get_thread`:
+  - **Split the body on `Order #`.** One email, or one thread, can hold several orders.
+  - Each line is `* <full name>`, then `Quantity: N`, then `X USD` (price **per unit**). The order ends with `Grand Total:`; Shipped emails say `Total`. The subject is often truncated even when the body has full names.
+  - **Business-account orders** ("On behalf of …") always list the items. **Consumer-account orders** ("Ordered N items: <category>") list only a count and the total, in both plain text and HTML, and their Shipped emails are the same. Look for an "Items cancelled" or supplier-cancellation email that names the items; otherwise flag the charge for the owner and don't guess the item.
+  - **Charged per shipment:** find the shipment's `Total` with `from:shipment-tracking@amazon.com "<order #>"`, without `label:Orders` (Shipped emails often aren't labelled). The charge posts 0–2 days after shipping. A package that combines two orders still produces one charge per order, so match each order's Grand Total. The Grand Total can be lower than quantity × price (promotions), so allocate from the charge by ratio.
+- **Card ending:** matching last-four digits confirm the account. Digits that don't match are *not* evidence against a match, because some cards use virtual or tokenized numbers (backtest: three different email card endings all posted to one account).
+- **Pre-orders and back-orders are charged at shipment,** often 50–70 days after the order email. If nothing turns up within −30 days, search back up to 90 days for the exact total before skipping.
+- **Cancellations:** retailer "Canceled" emails ("You won't be charged", "temporary hold released") give the order number and the released amount. Use them to rule out orders that have no charge. A partial cancellation releases only part of the hold, so the charge is the original total minus the released amount.
+- **Quantity check:** if an existing lot's units differ from the email's quantity for the same charge, list it for the owner. Don't change it.
 
 **A match is valid only if** the merchant matches **and** the email's total, or a shipment's subtotal, equals the charge to the cent. Re-check every match against the other charges from that merchant, so no email is used twice and no charge gets two emails.
 
@@ -93,7 +108,11 @@ For each remaining charge, search Gmail. Card charges usually post 0–5 days af
 - the totals don't reconcile;
 - it's a multi-order drop where this order was cancelled (cancelled orders are net-zero pairs, which this skill skips).
 
-A foreign-currency order still works: its prices give the ratio.
+A foreign-currency order still works: its prices give the ratio. It can't match to the cent, so confirm it this way instead:
+- look up the official rate for the ship/charge date (Federal Reserve H.10, `fred.stlouisfed.org` series `DEXJPUS` for yen; other currencies have matching `DEX…` series);
+- `email total ÷ rate` should land within about 1% of the charge, since card networks use their own rate and the charge date can lag the ship date;
+- show the owner the implied rate (`email total ÷ charge`) next to the official rate.
+- **Foreign transaction fee:** a separate same-day fee row of about 3% of the charge belongs to that purchase. It's a cost of acquiring the inventory, so fold it into the same lots: `C` = charge + fee. Each lot gets one funding link to each charge, splitting cents by the same ratio, and `inventory_lots.transaction_id` points at the item charge. Both charges must end up fully allocated.
 
 ## Step 4: Build the lots (allocation math)
 
@@ -114,6 +133,8 @@ Work in **integer cents** throughout. `C` is the charge in cents (positive).
 6. **Orphaned lots:** before creating a lot, check for an active lot of the same item with **no** `inventory_lot_transactions` row and a purchase date within a few days of the charge. That may be this purchase with its link lost. If so, propose re-linking it instead of creating a duplicate.
 
 ## Step 5: Propose to the owner (no writes yet)
+
+**Unit check for each item type:** units bought (lots plus this plan plus pending charges) should equal units sold plus units on hand plus units in transit. Use the owner's physical count when they give one. A gap usually means a pending charge or a mislabeled sale. Name the charge or sale that closes it; don't create lots to fill it.
 
 Save the full plan as a scratchpad file, never in the repo. Show the owner a table per batch:
 

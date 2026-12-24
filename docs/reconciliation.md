@@ -64,6 +64,13 @@ Import pitfalls fixed 2026-11-13 (see the parser header): rows with Transaction 
 
 - **Auction house / grading company** payouts (e.g. `goldin`, `psa` in `SALE_PLATFORMS`): record the sale with that platform so it matches its deposit.
 
+## PayPal Credit (2026-12-01)
+
+PayPal Credit is a credit account the bank feed doesn't cover. The owner records its **purchases** by hand: date them by the purchase date (when the cost is incurred, not when the credit is paid), with `account_display` "PayPal Credit (not in bank feed)". The PayPal monthly statements show them as purchases "funded by PayPal Credit". The rest of the PayPal account passes through to the bank, which the feed covers, so it isn't recorded.
+
+- **Payments to PayPal Credit** from the bank ("PAYPAL INST XFER…" / "ORIG CO NAME:PAYPAL…") must be **transfers** once the purchases are recorded, or the spending counts twice. Open item: see TASKS.md.
+- (An assistant import of the 2025–2026 statements on 2026-12-01 was fully removed the same day at the owner's request.)
+
 ## Manual entries for money outside the bank feed
 
 Some money lands in accounts the app doesn't sync (a closed account, an account that was never linked, a card whose sync is off). Conventions:
