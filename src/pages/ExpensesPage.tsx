@@ -8,7 +8,7 @@ import { getPeriodRange, type PeriodPreset } from '../lib/periods'
 import { resolveCategory, isSaleDerivedTransaction } from '../lib/categories'
 import { parseSearchTerms, buildSearchIndex, matchesTerms } from '../lib/transactionSearch'
 import { formatUSD, formatDate, formatShortDate, selectRange, merchantDisplayName } from '../lib/utils'
-import { updateTransaction, deleteTransactionWithUndo, restoreDeletedTransaction, unpairNetZero, renameTransaction, type DeletedTransactionSnapshot } from '../lib/mutations'
+import { updateTransaction, deleteTransaction, unpairNetZero, renameTransaction } from '../lib/mutations'
 import UndoToast from '../components/UndoToast'
 import PeriodPicker from '../components/PeriodPicker'
 import CategoryBadge from '../components/CategoryBadge'
@@ -80,7 +80,7 @@ async function bulkUpdateCategory(ids: string[], category: string | null) {
 
 // ─── Transaction detail slide-over ───────────────────────────────────────────
 
-function TransactionDetail({ tx, onClose, onOpenTrade, onManage, onDeleted }: { tx: Transaction; onClose: () => void; onOpenTrade: (id: string) => void; onManage: () => void; onDeleted: (snap: DeletedTransactionSnapshot) => void }) {
+function TransactionDetail({ tx, onClose, onOpenTrade, onManage, onDelete }: { tx: Transaction; onClose: () => void; onOpenTrade: (id: string) => void; onManage: () => void; onDelete: (tx: Transaction) => void }) {
   const qc = useQueryClient()
   const ownerLocked = tx.review_status === 'owner_reviewed'
   const catLocked = !!tx.trade_id || ownerLocked
@@ -136,16 +136,6 @@ function TransactionDetail({ tx, onClose, onOpenTrade, onManage, onDeleted }: { 
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['transactions'] }); setEditing(false) },
   })
 
-  const deleteMutation = useMutation({
-    // Snapshot first so the page can offer Undo (restores the row and its links).
-    mutationFn: () => deleteTransactionWithUndo(tx.id),
-    onSuccess: snap => {
-      qc.invalidateQueries({ queryKey: ['transactions'] })
-      qc.invalidateQueries({ queryKey: ['items'] })
-      onDeleted(snap)
-      onClose()
-    },
-  })
 
   const isExpense = tx.amount < 0
   const { data: customsInDetail = [] } = useCustomCategories()
@@ -529,9 +519,8 @@ function TransactionDetail({ tx, onClose, onOpenTrade, onManage, onDeleted }: { 
       <ConfirmDialog
         open={confirmDelete}
         title="Delete transaction?"
-        message="This permanently removes the transaction. Any inventory lots linked to it will be unlinked but kept."
-        loading={deleteMutation.isPending}
-        onConfirm={() => deleteMutation.mutate()}
+        message="It disappears now; you have 10 seconds to undo before it's permanently removed. Any inventory lots linked to it will be unlinked but kept."
+        onConfirm={() => { setConfirmDelete(false); onDelete(tx); onClose() }}
         onCancel={() => setConfirmDelete(false)}
       />
     </div>
@@ -600,9 +589,6 @@ export default function ExpensesPage() {
   const [view, setView] = useState<'list' | 'pairs'>('list')
   const [openTradeId, setOpenTradeId] = useState<string | null>(null)
   const [showManage, setShowManage] = useState(false)
-  // Last hard delete, offered for Undo for a few seconds (UndoToast).
-  const [undo, setUndo] = useState<{ key: number; label: string; snap: DeletedTransactionSnapshot } | null>(null)
-  const clearUndo = useCallback(() => setUndo(null), [])
   const [showCatFilter, setShowCatFilter] = useState(false)
   // Phones only: filter controls collapse behind a "Filters" toggle (md+ always shows them).
   const [showFiltersMobile, setShowFiltersMobile] = useState(false)
@@ -613,6 +599,33 @@ export default function ExpensesPage() {
   const { sortField, sortDir, toggleSort, setSortField, setSortDir } = useSort<TxSortField>('date', 'desc', ['merchant', 'category', 'account'])
 
   const qc = useQueryClient()
+
+  // Delayed delete (2026-12-24): Delete hides the row at once and starts a
+  // 10-second Undo bar; the real (hard) delete runs only when the bar
+  // expires, when another delete starts, or when you leave the page. Closing
+  // the tab mid-countdown therefore keeps the row (the safe direction).
+  const [pendingDelete, setPendingDelete] = useState<{ key: number; id: string; label: string } | null>(null)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+  const pendingRef = useRef(pendingDelete)
+  useEffect(() => { pendingRef.current = pendingDelete }, [pendingDelete])
+  const commitDelete = useCallback((id: string) => {
+    deleteTransaction(id)
+      .then(() => { qc.invalidateQueries({ queryKey: ['transactions'] }); qc.invalidateQueries({ queryKey: ['items'] }) })
+      .catch((e: Error) => setDeleteError(`Delete failed: ${e.message}`))
+  }, [qc])
+  const startDelete = useCallback((tx: Transaction) => {
+    const prev = pendingRef.current
+    if (prev) commitDelete(prev.id) // a second delete finalizes the first
+    setDeleteError(null)
+    setPendingDelete({ key: Date.now(), id: tx.id, label: `Deleted ${merchantDisplayName(tx) ?? 'transaction'} (${formatUSD(tx.amount)})` })
+  }, [commitDelete])
+  const expireDelete = useCallback(() => {
+    const p = pendingRef.current
+    if (p) commitDelete(p.id)
+    setPendingDelete(null)
+  }, [commitDelete])
+  // Leaving the page finalizes a pending delete.
+  useEffect(() => () => { const p = pendingRef.current; if (p) commitDelete(p.id) }, [commitDelete])
   const { data: customsAll = [] } = useCustomCategories()
 
   // Allocated lot cost per transaction (inventory_lot_transactions is the
@@ -748,6 +761,7 @@ export default function ExpensesPage() {
   const filtered = useMemo(() => {
     const terms = parseSearchTerms(deferredSearch)
     return transactions.filter(t => {
+      if (pendingDelete && t.id === pendingDelete.id) return false // hidden while its Undo bar is up
       if (lotFilter !== 'all' && lotStatus.get(t.id) !== lotFilter) return false
       if (reviewFilter !== 'all' && (t.review_status ?? 'none') !== reviewFilter) return false
       if (!showSaleLinked && (t.related_sale_id || t.source === 'csv_import')) return false
@@ -764,7 +778,7 @@ export default function ExpensesPage() {
       if (accountFilter && t.plaid_account_id !== accountFilter) return false
       return matchesTerms(searchIndex.get(t.id), terms)
     })
-  }, [transactions, showSaleLinked, showNetZeroRows, catFilter, dirFilter, sourceFilter, accountFilter, lotFilter, reviewFilter, lotStatus, deferredSearch, searchIndex])
+  }, [transactions, showSaleLinked, showNetZeroRows, catFilter, dirFilter, sourceFilter, accountFilter, lotFilter, reviewFilter, lotStatus, deferredSearch, searchIndex, pendingDelete])
 
   // Sorted view of the filtered set. Default (date, desc) matches the
   // server's own `.order('date', { ascending: false })`, so leaving sort
@@ -1313,27 +1327,26 @@ export default function ExpensesPage() {
             onClose={() => setSelectedId(null)}
             onOpenTrade={(id) => setOpenTradeId(id)}
             onManage={() => setShowManage(true)}
-            onDeleted={snap => {
-              const t = snap.tx as { amount?: number; merchant?: string | null; custom_merchant?: string | null }
-              const name = t.custom_merchant || t.merchant || 'Transaction'
-              setUndo({ key: Date.now(), snap, label: `Deleted ${name} (${formatUSD(Number(t.amount ?? 0))})` })
-            }}
+            onDelete={startDelete}
           />
         )}
       </SlideOver>
 
-      {undo && (
+      {pendingDelete && (
         <UndoToast
-          key={undo.key}
-          message={undo.label}
-          onExpire={clearUndo}
-          onUndo={async () => {
-            await restoreDeletedTransaction(undo.snap)
-            qc.invalidateQueries({ queryKey: ['transactions'] })
-            qc.invalidateQueries({ queryKey: ['items'] })
-            setUndo(null)
-          }}
+          key={pendingDelete.key}
+          message={pendingDelete.label}
+          onExpire={expireDelete}
+          onUndo={async () => setPendingDelete(null)}
         />
+      )}
+      {deleteError && !pendingDelete && (
+        <div className="fixed inset-x-0 bottom-4 z-[70] flex justify-center px-4">
+          <div className="flex max-w-md items-center gap-3 rounded-xl bg-red-600 px-4 py-2.5 text-sm text-white shadow-lg" role="alert">
+            <span className="min-w-0">{deleteError}</span>
+            <button type="button" onClick={() => setDeleteError(null)} aria-label="Dismiss" className="shrink-0 text-white/80 hover:text-white"><X size={14} /></button>
+          </div>
+        </div>
       )}
 
       <AddTransactionModal open={showAddTx} onClose={() => setShowAddTx(false)} />

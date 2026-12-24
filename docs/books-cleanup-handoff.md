@@ -116,7 +116,7 @@ Counts only; backups of every change were kept privately.
 
 - **2026-12-03** — Owner-directed: one more pair of items for the same sealed product (names differing by one letter) merged; same checks and before/after totals identical.
 
-- **2026-12-24** — An accidentally deleted bank deposit (Zelle proceeds of an in-person sale) re-created by hand from the bank app as a manual `settlement` row with the account's id and a note (the bank sync does not resend deleted rows). Three stale net-zero pair marks cleared on charges whose refund partners the bank sync had removed (the bank dropped those refunds). App change on the branch: Undo after deleting a transaction.
+- **2026-12-24** — An accidentally deleted bank deposit (Zelle proceeds of an in-person sale) re-created by hand from the bank app as a manual `settlement` row with the account's id and a note (the bank sync does not resend deleted rows). Three stale net-zero pair marks cleared on charges whose refund partners the bank sync had removed (the bank dropped those refunds). App change on the branch: deleting a transaction is delayed 10 seconds with Undo (the row is only hidden until then).
 
 ## Next
 

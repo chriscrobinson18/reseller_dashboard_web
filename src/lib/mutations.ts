@@ -1207,66 +1207,6 @@ export async function deleteTransaction(id: string) {
   if (error) throw error
 }
 
-/**
- * Everything a transaction delete removes or unlinks, so an Undo can put it
- * back exactly (2026-12-24). Deleting a transaction CASCADEs its
- * inventory_lot_transactions rows and SETs NULL every other reference to it
- * (lots, returns, trades, lot cost adjustments, box openings).
- */
-export interface DeletedTransactionSnapshot {
-  tx: Record<string, unknown>
-  lotLinks: Record<string, unknown>[]
-  refs: { table: string; column: string; ids: string[] }[]
-}
-
-/** Snapshots the transaction and its references, then hard-deletes it. */
-export async function deleteTransactionWithUndo(id: string): Promise<DeletedTransactionSnapshot> {
-  const { data: tx, error } = await supabase.from('transactions').select('*').eq('id', id).single()
-  if (error) throw error
-  const { data: lotLinks, error: linkErr } = await supabase.from('inventory_lot_transactions').select('*').eq('transaction_id', id)
-  if (linkErr) throw linkErr
-  // Every SET NULL foreign key to transactions.id (see migration history /
-  // pg_constraint): table, column.
-  const setNullRefs: [string, string][] = [
-    ['inventory_lots', 'transaction_id'],
-    ['returns', 'refund_transaction_id'],
-    ['returns', 'return_shipping_transaction_id'],
-    ['trades', 'cash_transaction_id'],
-    ['trades', 'cogs_transaction_id'],
-    ['trades', 'income_transaction_id'],
-    ['lot_cost_adjustments', 'transaction_id'],
-    ['box_openings', 'transaction_id'],
-  ]
-  const refs: DeletedTransactionSnapshot['refs'] = []
-  for (const [table, column] of setNullRefs) {
-    const { data, error: refErr } = await supabase.from(table).select('id').eq(column, id)
-    if (refErr) throw refErr
-    if (data?.length) refs.push({ table, column, ids: data.map((r: { id: string }) => r.id) })
-  }
-  await deleteTransaction(id)
-  return { tx, lotLinks: lotLinks ?? [], refs }
-}
-
-/**
- * Undo for deleteTransactionWithUndo: re-inserts the transaction with its
- * original id and every column, its lot links, and re-points every reference
- * that the delete cleared. Throws if the row already exists again (e.g. a
- * second Undo click).
- */
-export async function restoreDeletedTransaction(snap: DeletedTransactionSnapshot): Promise<void> {
-  const { error } = await supabase.from('transactions').insert(snap.tx)
-  if (error) throw error
-  const id = snap.tx.id as string
-  if (snap.lotLinks.length) {
-    const { error: linkErr } = await supabase.from('inventory_lot_transactions').insert(snap.lotLinks)
-    if (linkErr) throw linkErr
-  }
-  for (const { table, column, ids } of snap.refs) {
-    const { error: refErr } = await supabase.from(table).update({ [column]: id }).in('id', ids).is(column, null)
-    if (refErr) throw refErr
-  }
-}
-
 // ─── Receipts ─────────────────────────────────────────────────────────────────
 // `receipts` is a private, user-scoped Supabase Storage bucket (already
 // created for mobile — see docs/supabase-schema.md). `transactions.receipt_url`
