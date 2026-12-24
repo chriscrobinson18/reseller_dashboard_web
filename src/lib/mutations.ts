@@ -2038,6 +2038,27 @@ export async function recordTrade(params: {
  *   3. Soft-delete each received-side lot
  *   4. Soft-delete the trades row
  */
+/**
+ * Throws if a trade can't be deleted: a received lot has already been
+ * partly or fully sold. Run before scheduling a delayed delete so the
+ * refusal shows at once instead of after the Undo countdown.
+ */
+export async function checkTradeDeletable(tradeId: string): Promise<void> {
+  const { data: receivedLots, error } = await supabase
+    .from('inventory_lots')
+    .select('id, quantity_purchased, quantity_remaining')
+    .eq('trade_id', tradeId)
+    .is('deleted_at', null)
+  if (error) throw error
+  const depleted = (receivedLots ?? []).filter(l => l.quantity_remaining < l.quantity_purchased)
+  if (depleted.length > 0) {
+    throw new Error(
+      `Cannot delete trade — ${depleted.length} received lot(s) have been partially or fully sold. ` +
+      `Delete the downstream sale(s) first, then delete this trade.`
+    )
+  }
+}
+
 export async function deleteTrade(tradeId: string): Promise<void> {
   // Load the trade + linked received lots to check depletion.
   const { data: trade, error: tradeErr } = await supabase

@@ -3,6 +3,7 @@ import { Outlet, NavLink, useLocation } from 'react-router-dom'
 import { LayoutDashboard, ShoppingCart, ShoppingBag, ArrowLeftRight, Package, PackageOpen, Receipt, Settings, LogOut, MoreHorizontal, X } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import ErrorBoundary from './ErrorBoundary'
+import DelayedDeleteProvider from './DelayedDeleteProvider'
 
 const NAV = [
   { to: '/dashboard', icon: LayoutDashboard, label: 'Dashboard' },
@@ -68,7 +69,9 @@ export default function Layout() {
       {/* Main content — overflow-x clipped as a backstop; pages are built to fit. */}
       <main className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden pb-nav-safe md:pb-0">
         <ErrorBoundary>
-          <Outlet />
+          <DelayedDeleteProvider>
+            <Outlet />
+          </DelayedDeleteProvider>
         </ErrorBoundary>
       </main>
 

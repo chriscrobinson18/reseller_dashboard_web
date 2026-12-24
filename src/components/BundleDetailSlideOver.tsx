@@ -7,6 +7,7 @@ import LinkedRecords from './LinkedRecords'
 import EditBundleModal from './modals/EditBundleModal'
 import { useBundle } from '../lib/queries'
 import { deleteBundleSale } from '../lib/mutations'
+import { useDelayedDelete } from '../lib/delayedDelete'
 import { formatUSD, formatDate } from '../lib/utils'
 import { paymentMethodLabel, formatPaymentSplits } from '../lib/paymentMethods'
 
@@ -21,14 +22,29 @@ export default function BundleDetailSlideOver({ bundleId, onClose }: Props) {
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [editing, setEditing] = useState(false)
 
+  const delayed = useDelayedDelete()
+  // Delayed delete (lib/delayedDelete.ts): hide the bundle and its lines now,
+  // delete after the Undo countdown.
   const del = useMutation({
-    mutationFn: () => deleteBundleSale(bundleId!),
+    mutationFn: async () => {
+      const id = bundleId!
+      const total = (data?.lines ?? []).reduce((t, l) => t + l.sale_price, 0)
+      const when = data?.bundle.sold_at ? ` from ${formatDate(data.bundle.sold_at)}` : ''
+      delayed.schedule({
+        kind: 'bundle',
+        id,
+        label: `Deleted bundle${when} (${formatUSD(total)})`,
+        run: async () => {
+          await deleteBundleSale(id)
+          qc.invalidateQueries({ queryKey: ['items'] })
+          qc.invalidateQueries({ queryKey: ['sales'] })
+          qc.invalidateQueries({ queryKey: ['transactions'] })
+          qc.invalidateQueries({ queryKey: ['bundle'] })
+          qc.invalidateQueries({ queryKey: ['bundles'] })
+        },
+      })
+    },
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['items'] })
-      qc.invalidateQueries({ queryKey: ['sales'] })
-      qc.invalidateQueries({ queryKey: ['transactions'] })
-      qc.invalidateQueries({ queryKey: ['bundle'] })
-      qc.invalidateQueries({ queryKey: ['bundles'] })
       setConfirmDelete(false)
       onClose()
     },
@@ -182,7 +198,7 @@ export default function BundleDetailSlideOver({ bundleId, onClose }: Props) {
       <ConfirmDialog
         open={confirmDelete}
         title="Delete bundle sale?"
-        message="This reverses every item's FIFO depletion (restoring inventory), removes the bundle's payout/fee/shipping transactions, and soft-deletes the bundle and its lines."
+        message="This reverses every item's FIFO depletion (restoring inventory), removes the bundle's payout/fee/shipping transactions, and soft-deletes the bundle and its lines. It disappears now; you have 10 seconds to undo."
         confirmLabel="Delete bundle"
         loading={del.isPending}
         onCancel={() => { setConfirmDelete(false); del.reset() }}

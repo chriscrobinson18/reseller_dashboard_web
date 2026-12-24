@@ -5,7 +5,8 @@ import SlideOver from './SlideOver'
 import ConfirmDialog from './ConfirmDialog'
 import LinkedRecords from './LinkedRecords'
 import { useTrade } from '../lib/queries'
-import { deleteTrade } from '../lib/mutations'
+import { deleteTrade, checkTradeDeletable } from '../lib/mutations'
+import { useDelayedDelete } from '../lib/delayedDelete'
 import { formatUSD, formatDate } from '../lib/utils'
 
 interface Props {
@@ -18,14 +19,29 @@ export default function TradeDetailSlideOver({ tradeId, onClose }: Props) {
   const { data, isLoading } = useTrade(tradeId)
   const [confirmDelete, setConfirmDelete] = useState(false)
 
+  const delayed = useDelayedDelete()
+  // Delayed delete (lib/delayedDelete.ts): check now that it can be deleted
+  // (no received lot sold yet), hide it, and delete after the Undo countdown.
   const del = useMutation({
-    mutationFn: () => deleteTrade(tradeId!),
+    mutationFn: async () => {
+      const id = tradeId!
+      await checkTradeDeletable(id)
+      const when = data?.trade.traded_at ? ` from ${formatDate(data.trade.traded_at)}` : ''
+      delayed.schedule({
+        kind: 'trade',
+        id,
+        label: `Deleted trade${when}`,
+        run: async () => {
+          await deleteTrade(id)
+          qc.invalidateQueries({ queryKey: ['items'] })
+          qc.invalidateQueries({ queryKey: ['sales'] })
+          qc.invalidateQueries({ queryKey: ['transactions'] })
+          qc.invalidateQueries({ queryKey: ['trade'] })
+          qc.invalidateQueries({ queryKey: ['trades'] })
+        },
+      })
+    },
     onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['items'] })
-      qc.invalidateQueries({ queryKey: ['sales'] })
-      qc.invalidateQueries({ queryKey: ['transactions'] })
-      qc.invalidateQueries({ queryKey: ['trade'] })
-      qc.invalidateQueries({ queryKey: ['trades'] })
       setConfirmDelete(false)
       onClose()
     },
@@ -176,7 +192,7 @@ export default function TradeDetailSlideOver({ tradeId, onClose }: Props) {
       <ConfirmDialog
         open={confirmDelete}
         title="Delete trade?"
-        message="This reverses the given-side sales (restoring inventory), removes the trade transactions, and soft-deletes the received lots. If any received item has already been sold, deletion will be blocked."
+        message="This reverses the given-side sales (restoring inventory), removes the trade transactions, and soft-deletes the received lots. It disappears now; you have 10 seconds to undo. If any received item has already been sold, deletion is blocked."
         confirmLabel="Delete trade"
         loading={del.isPending}
         onCancel={() => { setConfirmDelete(false); del.reset() }}

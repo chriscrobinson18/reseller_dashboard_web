@@ -8,6 +8,7 @@ import { deleteSale, resolveSaleRefund, type RefundOutcome } from '../lib/mutati
 import PeriodPicker from '../components/PeriodPicker'
 import { SortableTh } from '../components/SortableTh'
 import { useSort, sortRows } from '../lib/sortRows'
+import { useDelayedDelete } from '../lib/delayedDelete'
 import SlideOver from '../components/SlideOver'
 import { ReviewBadge, ReviewControl } from '../components/ReviewMarker'
 import ConfirmDialog from '../components/ConfirmDialog'
@@ -465,6 +466,7 @@ export default function SalesPage() {
   const [platformFilter, setPlatformFilter] = useState<string | null>(null)
   const [returnFilter, setReturnFilter] = useState<'all' | 'none' | 'has_return' | 'units_out' | 'unconfirmed'>('all')
   // 'any' = at least one reason (saleAttention in lib/saleInventory.ts).
+  const delayed = useDelayedDelete()
   const { sortField, sortDir, toggleSort, setSortField, setSortDir } = useSort<SaleSortField>('date', 'desc', ['item', 'platform', 'status'])
   const [attentionFilter, setAttentionFilter] = useState<'all' | 'any' | AttentionReason>('all')
   // Bulk "what happened?" on fully refunded sales (resolve_sale_refund).
@@ -547,6 +549,8 @@ export default function SalesPage() {
 
   const filtered = useMemo(() => {
     return sales.filter(s => {
+      // Lines of a bundle or trade whose delete is counting down are hidden.
+      if (delayed.isPending('bundle', s.bundle_id) || delayed.isPending('trade', s.trade_id)) return false
       if (platformFilter && s.platform !== platformFilter) return false
       // Sales without a return are stored as 'none' (never null); treat both as "no return".
       const hasReturn = s.return_status === 'full' || s.return_status === 'partial'
@@ -573,7 +577,7 @@ export default function SalesPage() {
         formatPaymentSplits(s.payments).toLowerCase().includes(q)
       )
     })
-  }, [sales, searching, searchTerm, platformFilter, returnFilter, attentionFilter, attentionBySale])
+  }, [sales, searching, searchTerm, platformFilter, returnFilter, attentionFilter, attentionBySale, delayed])
 
   // Sorted view of the filtered list. Default (date, newest first) matches
   // the server order, so an untouched sort looks the same as before.

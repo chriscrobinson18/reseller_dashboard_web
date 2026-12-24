@@ -3,6 +3,7 @@ import { formatUSD, formatDate } from '../lib/utils'
 import { useDeepLink } from '../lib/nav'
 import { useBundles } from '../lib/queries'
 import BundleDetailSlideOver from '../components/BundleDetailSlideOver'
+import { useDelayedDelete } from '../lib/delayedDelete'
 
 export default function BundlesPage() {
   const [localOpenBundleId, setLocalOpenBundleId] = useState<string | null>(null)
@@ -10,7 +11,10 @@ export default function BundlesPage() {
   const [deepId, clearDeep] = useDeepLink('bundle')
   const openBundleId = deepId ?? localOpenBundleId
   const setOpenBundleId = (id: string | null) => { clearDeep(); setLocalOpenBundleId(id) }
-  const { data: bundles = [], isLoading } = useBundles()
+  const { data: allBundles = [], isLoading } = useBundles()
+  // A bundle whose delete is counting down (Undo bar) is hidden.
+  const delayed = useDelayedDelete()
+  const bundles = allBundles.filter(b => !delayed.isPending('bundle', b.id))
 
   return (
     <div className="flex flex-col h-full">

@@ -3,6 +3,7 @@ import { formatUSD, formatDate } from '../lib/utils'
 import { useDeepLink } from '../lib/nav'
 import { useTrades } from '../lib/queries'
 import TradeDetailSlideOver from '../components/TradeDetailSlideOver'
+import { useDelayedDelete } from '../lib/delayedDelete'
 
 function formatBoot(cash_boot: number | null): { text: string; className: string } {
   if (cash_boot == null || cash_boot === 0) return { text: '—', className: 'text-gray-400' }
@@ -16,7 +17,10 @@ export default function TradesPage() {
   const [deepId, clearDeep] = useDeepLink('trade')
   const openTradeId = deepId ?? localOpenTradeId
   const setOpenTradeId = (id: string | null) => { clearDeep(); setLocalOpenTradeId(id) }
-  const { data: trades = [], isLoading } = useTrades()
+  const { data: allTrades = [], isLoading } = useTrades()
+  // A trade whose delete is counting down (Undo bar) is hidden.
+  const delayed = useDelayedDelete()
+  const trades = allTrades.filter(t => !delayed.isPending('trade', t.id))
 
   return (
     <div className="flex flex-col h-full">

@@ -1,6 +1,7 @@
 import { useState, useMemo, Fragment } from 'react'
 import { SortableTh } from '../components/SortableTh'
 import { useSort, sortRows, type SortDir } from '../lib/sortRows'
+import { useDelayedDelete } from '../lib/delayedDelete'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeftRight, ChevronDown, ChevronRight, Plus, Pencil, Trash2, Receipt, PackageOpen } from 'lucide-react'
 import { formatUSD, formatDate } from '../lib/utils'
@@ -742,8 +743,14 @@ export default function InventoryPage() {
     },
   })
 
+  // Received lots of a trade whose delete is counting down are hidden.
+  const delayed = useDelayedDelete()
+  const visibleItems = useMemo(() => items.map(i => ({
+    ...i, inventory_lots: (i.inventory_lots ?? []).filter(l => !delayed.isPending('trade', l.trade_id)),
+  })), [items, delayed])
+
   const filtered = useMemo(() => {
-    let result = items
+    let result = visibleItems
     if (inStockOnly) result = result.filter(i =>
       (i.inventory_lots ?? []).some(l => l.quantity_remaining > 0)
     )
@@ -753,7 +760,7 @@ export default function InventoryPage() {
       i.name.toLowerCase().includes(q) ||
       (i.category ?? '').toLowerCase().includes(q)
     )
-  }, [items, search, inStockOnly])
+  }, [visibleItems, search, inStockOnly])
 
   /** Every lot across the (search-filtered) items, newest purchase first. */
   const ledgerRows = useMemo(() => {
