@@ -4,6 +4,9 @@ Transaction list + editing surface. The only page where `transactions` rows are 
 
 ## List view
 
+- **Pending rows (2026-12-24):** bank rows not yet posted (`pending`) carry an amber **Pending** badge (phone and desktop) and always sort to the top, ahead of whatever column sort is chosen; the Merchant header shows how many are pending. A pending row's amount and date can still change, and the bank can drop it (the sync then removes it).
+- **Resizable columns (desktop, 2026-12-24):** the table uses fixed layout; drag a header's right edge to resize Date, Category, Account or Amount (Merchant / Notes takes the rest), double-click the edge to reset. Widths are remembered per browser (`useColumnWidths`, `src/lib/columnWidths.ts`, key `expenses.columns.v1`; `ColResizeHandle`). Cut-off cells show their full text on hover. Default Account width fits the longest account name.
+
 - **Sorting (2026-12-03): Date, Merchant (display name), Category (label), Account, Amount. every column header sorts (click again to reverse) via the shared `SortableTh` (`src/components/SortableTh.tsx`) and `sortRows` / `useSort` (`src/lib/sortRows.ts`): stable, number-aware text ("Box 2" before "Box 10"), empty values last; text columns start A→Z, numbers and dates high→low. Phones get a Sort dropdown instead of headers. The default order is unchanged.**
 
 

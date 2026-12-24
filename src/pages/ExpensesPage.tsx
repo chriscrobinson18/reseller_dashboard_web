@@ -1,7 +1,9 @@
 import { useState, useMemo, useEffect, useDeferredValue, useRef, useCallback } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Search, Filter, ChevronDown, Plus, Pencil, Trash2, Tag, X, ExternalLink, Lock, Scale } from 'lucide-react'
+import { Search, Filter, ChevronDown, Plus, Pencil, Trash2, Tag, X, ExternalLink, Lock, Scale, Clock } from 'lucide-react'
 import { SortableTh } from '../components/SortableTh'
+import ColResizeHandle from '../components/ColResizeHandle'
+import { useColumnWidths } from '../lib/columnWidths'
 import { useSort, sortRows } from '../lib/sortRows'
 import { supabase } from '../lib/supabase'
 import { getPeriodRange, type PeriodPreset } from '../lib/periods'
@@ -558,7 +560,18 @@ function LoadMoreSentinel({ onVisible, pageKey }: { onVisible: () => void; pageK
   return <div ref={ref} aria-hidden className="h-px" />
 }
 
+/** Bank hasn't posted it yet: amount/date can still change, and it can disappear. */
+function PendingBadge() {
+  return (
+    <span className="inline-flex shrink-0 items-center gap-0.5 mr-1.5 px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-100 text-amber-800 align-middle" title="Pending: the bank hasn't posted this yet. Amount and date can still change.">
+      <Clock size={10} /> Pending
+    </span>
+  )
+}
+
 type TxSortField = 'date' | 'amount' | 'merchant' | 'category' | 'account'
+/** Desktop column defaults (px). Merchant takes the remaining width. */
+const TX_COL_DEFAULTS = { date: 104, category: 210, account: 180, amount: 120 }
 
 export default function ExpensesPage() {
   const [period, setPeriod] = useState<PeriodPreset>('ytd')
@@ -596,6 +609,8 @@ export default function ExpensesPage() {
   // Last checkbox clicked: the anchor for shift-click range selection.
   const [selectAnchorId, setSelectAnchorId] = useState<string | null>(null)
   const [showBulkCat, setShowBulkCat] = useState(false)
+  // Desktop column widths (drag a header edge; double-click resets).
+  const { widths: colW, setWidth: setColW } = useColumnWidths('expenses.columns.v1', TX_COL_DEFAULTS)
   const { sortField, sortDir, toggleSort, setSortField, setSortDir } = useSort<TxSortField>('date', 'desc', ['merchant', 'category', 'account'])
 
   const qc = useQueryClient()
@@ -773,15 +788,20 @@ export default function ExpensesPage() {
   // Sorted view of the filtered set. Default (date, desc) matches the
   // server's own `.order('date', { ascending: false })`, so leaving sort
   // untouched looks identical to before this existed.
-  const sorted = useMemo(() => sortRows(filtered, (t): string | number | null => {
-    switch (sortField) {
-      case 'date': return t.date
-      case 'amount': return t.amount
-      case 'merchant': return merchantDisplayName(t)
-      case 'category': return t.schedule_c_category ? resolveCategory(t.schedule_c_category, customsAll)?.label ?? t.schedule_c_category : null
-      case 'account': return t.account_display || t.platform || null
-    }
-  }, sortDir), [filtered, sortField, sortDir, customsAll])
+  // Pending (not yet posted) bank rows always sit on top, then the chosen sort.
+  const sorted = useMemo(() => {
+    const rows = sortRows(filtered, (t): string | number | null => {
+      switch (sortField) {
+        case 'date': return t.date
+        case 'amount': return t.amount
+        case 'merchant': return merchantDisplayName(t)
+        case 'category': return t.schedule_c_category ? resolveCategory(t.schedule_c_category, customsAll)?.label ?? t.schedule_c_category : null
+        case 'account': return t.account_display || t.platform || null
+      }
+    }, sortDir)
+    return [...rows.filter(t => t.pending), ...rows.filter(t => !t.pending)]
+  }, [filtered, sortField, sortDir, customsAll])
+  const pendingCount = useMemo(() => filtered.filter(t => t.pending).length, [filtered])
 
 
   // Trade-linked transactions have locked categories (edited via the trade),
@@ -1092,6 +1112,7 @@ export default function ExpensesPage() {
                     <div className="min-w-0 flex-1">
                       <div className="flex items-baseline justify-between gap-2">
                         <div className="min-w-0 flex-1 text-sm font-medium text-gray-900 truncate">
+                          {tx.pending && <PendingBadge />}
                           {merchantDisplayName(tx) || <span className="text-gray-400">—</span>}
                         </div>
                         <div className={`shrink-0 text-sm font-semibold tabular-nums ${isExpense ? 'text-red-500' : 'text-green-600'}`}>
@@ -1135,10 +1156,10 @@ export default function ExpensesPage() {
               </div>
             )}
 
-            <table className="hidden md:table w-full text-sm">
+            <table className="hidden md:table w-full table-fixed text-sm">
               <thead className="sticky top-0 bg-gray-50 border-b border-gray-200 z-10">
                 <tr>
-                  <th className="px-4 py-2.5 w-10">
+                  <th className="px-4 py-2.5" style={{ width: 44 }}>
                     <input
                       type="checkbox"
                       checked={allSelected}
@@ -1148,11 +1169,19 @@ export default function ExpensesPage() {
                       className="align-middle accent-gray-900 disabled:opacity-40"
                     />
                   </th>
-                  <SortableTh field="date" label="Date" className="w-24" sortField={sortField} sortDir={sortDir} onSort={toggleSort} />
-                  <SortableTh field="merchant" label="Merchant / Notes" sortField={sortField} sortDir={sortDir} onSort={toggleSort} />
-                  <SortableTh field="category" label="Category" className="w-44" sortField={sortField} sortDir={sortDir} onSort={toggleSort} />
-                  <SortableTh field="account" label="Account" className="w-28" sortField={sortField} sortDir={sortDir} onSort={toggleSort} />
-                  <SortableTh field="amount" label="Amount" className="w-28" align="right" sortField={sortField} sortDir={sortDir} onSort={toggleSort} />
+                  <SortableTh field="date" label="Date" style={{ width: colW.date }} sortField={sortField} sortDir={sortDir} onSort={toggleSort}>
+                    <ColResizeHandle width={colW.date} onResize={w => setColW('date', w)} onReset={() => setColW('date', null)} />
+                  </SortableTh>
+                  <SortableTh field="merchant" label={pendingCount ? `Merchant / Notes · ${pendingCount} pending` : 'Merchant / Notes'} sortField={sortField} sortDir={sortDir} onSort={toggleSort} />
+                  <SortableTh field="category" label="Category" style={{ width: colW.category }} sortField={sortField} sortDir={sortDir} onSort={toggleSort}>
+                    <ColResizeHandle width={colW.category} onResize={w => setColW('category', w)} onReset={() => setColW('category', null)} />
+                  </SortableTh>
+                  <SortableTh field="account" label="Account" style={{ width: colW.account }} sortField={sortField} sortDir={sortDir} onSort={toggleSort}>
+                    <ColResizeHandle width={colW.account} onResize={w => setColW('account', w)} onReset={() => setColW('account', null)} />
+                  </SortableTh>
+                  <SortableTh field="amount" label="Amount" align="right" style={{ width: colW.amount }} sortField={sortField} sortDir={sortDir} onSort={toggleSort}>
+                    <ColResizeHandle width={colW.amount} onResize={w => setColW('amount', w)} onReset={() => setColW('amount', null)} />
+                  </SortableTh>
                 </tr>
               </thead>
               <tbody>
@@ -1177,10 +1206,11 @@ export default function ExpensesPage() {
                           className="align-middle accent-gray-900 disabled:opacity-40 disabled:cursor-not-allowed"
                         />
                       </td>
-                      <td className="px-4 py-2.5 text-xs text-gray-500 whitespace-nowrap">{tx.date}</td>
-                      <td className="px-4 py-2.5">
-                        <div className="flex items-center gap-1.5 font-medium text-gray-900 text-sm">
-                          <span className="truncate max-w-xs">
+                      <td className="px-4 py-2.5 text-xs text-gray-500 whitespace-nowrap truncate">{tx.date}</td>
+                      <td className="px-4 py-2.5 min-w-0">
+                        <div className="flex items-center gap-1.5 font-medium text-gray-900 text-sm min-w-0">
+                          {tx.pending && <PendingBadge />}
+                          <span className="truncate" title={merchantDisplayName(tx) ?? undefined}>
                             {merchantDisplayName(tx) || <span className="text-gray-400">—</span>}
                           </span>
                           {tx.is_non_cash && (
@@ -1190,14 +1220,14 @@ export default function ExpensesPage() {
                           )}
                         </div>
                         {tx.notes && (
-                          <div className="text-xs text-gray-400 truncate max-w-xs">{tx.notes}</div>
+                          <div className="text-xs text-gray-400 truncate" title={tx.notes}>{tx.notes}</div>
                         )}
                         {isSettlement && (
                           <span className="text-xs text-violet-600 font-medium">Settlement</span>
                         )}
                       </td>
-                      <td className="px-4 py-2.5" onClick={e => e.stopPropagation()}>
-                        <span className="inline-flex items-center gap-1">
+                      <td className="px-4 py-2.5 overflow-hidden" onClick={e => e.stopPropagation()}>
+                        <span className="inline-flex items-center gap-1 max-w-full">
                           <CategoryBadge
                             value={tx.schedule_c_category}
                             onClick={tx.trade_id || tx.review_status === 'owner_reviewed' ? undefined : e => openDropdown(tx.id, e)}
@@ -1222,10 +1252,10 @@ export default function ExpensesPage() {
                           </div>
                         )}
                       </td>
-                      <td className="px-4 py-2.5 text-xs text-gray-500 truncate max-w-[7rem]">
+                      <td className="px-4 py-2.5 text-xs text-gray-500 truncate" title={tx.account_display || tx.platform || undefined}>
                         {tx.account_display || tx.platform || '—'}
                       </td>
-                      <td className={`px-4 py-2.5 text-sm font-medium tabular-nums text-right ${
+                      <td className={`px-4 py-2.5 text-sm font-medium tabular-nums text-right truncate ${
                         isExpense ? 'text-red-500' : 'text-green-600'
                       }`}>
                         {isExpense ? '-' : '+'}{formatUSD(Math.abs(tx.amount))}
