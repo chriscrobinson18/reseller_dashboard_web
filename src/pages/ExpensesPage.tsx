@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useDeferredValue, useRef } from 'react'
+import { useState, useMemo, useEffect, useDeferredValue, useRef, useCallback } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Search, Filter, ChevronDown, Plus, Pencil, Trash2, Tag, X, ExternalLink, Lock, Scale } from 'lucide-react'
 import { SortableTh } from '../components/SortableTh'
@@ -8,7 +8,8 @@ import { getPeriodRange, type PeriodPreset } from '../lib/periods'
 import { resolveCategory, isSaleDerivedTransaction } from '../lib/categories'
 import { parseSearchTerms, buildSearchIndex, matchesTerms } from '../lib/transactionSearch'
 import { formatUSD, formatDate, formatShortDate, selectRange, merchantDisplayName } from '../lib/utils'
-import { updateTransaction, deleteTransaction, unpairNetZero, renameTransaction } from '../lib/mutations'
+import { updateTransaction, deleteTransactionWithUndo, restoreDeletedTransaction, unpairNetZero, renameTransaction, type DeletedTransactionSnapshot } from '../lib/mutations'
+import UndoToast from '../components/UndoToast'
 import PeriodPicker from '../components/PeriodPicker'
 import CategoryBadge from '../components/CategoryBadge'
 import { ReviewBadge, ReviewControl } from '../components/ReviewMarker'
@@ -79,7 +80,7 @@ async function bulkUpdateCategory(ids: string[], category: string | null) {
 
 // ─── Transaction detail slide-over ───────────────────────────────────────────
 
-function TransactionDetail({ tx, onClose, onOpenTrade, onManage }: { tx: Transaction; onClose: () => void; onOpenTrade: (id: string) => void; onManage: () => void }) {
+function TransactionDetail({ tx, onClose, onOpenTrade, onManage, onDeleted }: { tx: Transaction; onClose: () => void; onOpenTrade: (id: string) => void; onManage: () => void; onDeleted: (snap: DeletedTransactionSnapshot) => void }) {
   const qc = useQueryClient()
   const ownerLocked = tx.review_status === 'owner_reviewed'
   const catLocked = !!tx.trade_id || ownerLocked
@@ -136,8 +137,14 @@ function TransactionDetail({ tx, onClose, onOpenTrade, onManage }: { tx: Transac
   })
 
   const deleteMutation = useMutation({
-    mutationFn: () => deleteTransaction(tx.id),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['transactions'] }); onClose() },
+    // Snapshot first so the page can offer Undo (restores the row and its links).
+    mutationFn: () => deleteTransactionWithUndo(tx.id),
+    onSuccess: snap => {
+      qc.invalidateQueries({ queryKey: ['transactions'] })
+      qc.invalidateQueries({ queryKey: ['items'] })
+      onDeleted(snap)
+      onClose()
+    },
   })
 
   const isExpense = tx.amount < 0
@@ -593,6 +600,9 @@ export default function ExpensesPage() {
   const [view, setView] = useState<'list' | 'pairs'>('list')
   const [openTradeId, setOpenTradeId] = useState<string | null>(null)
   const [showManage, setShowManage] = useState(false)
+  // Last hard delete, offered for Undo for a few seconds (UndoToast).
+  const [undo, setUndo] = useState<{ key: number; label: string; snap: DeletedTransactionSnapshot } | null>(null)
+  const clearUndo = useCallback(() => setUndo(null), [])
   const [showCatFilter, setShowCatFilter] = useState(false)
   // Phones only: filter controls collapse behind a "Filters" toggle (md+ always shows them).
   const [showFiltersMobile, setShowFiltersMobile] = useState(false)
@@ -1303,9 +1313,28 @@ export default function ExpensesPage() {
             onClose={() => setSelectedId(null)}
             onOpenTrade={(id) => setOpenTradeId(id)}
             onManage={() => setShowManage(true)}
+            onDeleted={snap => {
+              const t = snap.tx as { amount?: number; merchant?: string | null; custom_merchant?: string | null }
+              const name = t.custom_merchant || t.merchant || 'Transaction'
+              setUndo({ key: Date.now(), snap, label: `Deleted ${name} (${formatUSD(Number(t.amount ?? 0))})` })
+            }}
           />
         )}
       </SlideOver>
+
+      {undo && (
+        <UndoToast
+          key={undo.key}
+          message={undo.label}
+          onExpire={clearUndo}
+          onUndo={async () => {
+            await restoreDeletedTransaction(undo.snap)
+            qc.invalidateQueries({ queryKey: ['transactions'] })
+            qc.invalidateQueries({ queryKey: ['items'] })
+            setUndo(null)
+          }}
+        />
+      )}
 
       <AddTransactionModal open={showAddTx} onClose={() => setShowAddTx(false)} />
       <TradeDetailSlideOver tradeId={openTradeId} onClose={() => setOpenTradeId(null)} />

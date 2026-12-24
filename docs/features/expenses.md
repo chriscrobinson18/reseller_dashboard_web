@@ -93,6 +93,10 @@ Before this runs, `classifySettlement` marks incoming deposits as `record_type =
 - **When `schedule_c_category === 'cost_of_goods'`**, renders `TransactionInventorySection` — lets the user link this purchase transaction to one or more `inventory_lots` (see Inventory doc). This is the only place lot↔transaction linking happens outside the Inventory page's "Add Lot" flow.
 - Delete (`deleteTransaction`) is a hard delete with a confirm dialog; copy explicitly warns "inventory lots linked to it will be unlinked but kept" (FK `ON DELETE SET NULL`).
 
+## Undo after delete (2026-12-24)
+
+Deleting a transaction is a hard delete, and the bank sync will not bring a deleted bank row back (Plaid's sync only sends changes after its cursor). So the detail panel's Delete goes through `deleteTransactionWithUndo` (`mutations.ts`): it first snapshots the full row, its `inventory_lot_transactions` rows (removed by `ON DELETE CASCADE`) and the ids of every row whose reference to it is cleared by `ON DELETE SET NULL` (lots, returns' refund / return-shipping, trades' cash / COGS / income, lot cost adjustments, box openings), then deletes. The page shows an **"Deleted … · Undo"** bar (`components/UndoToast.tsx`) for 10 seconds; Undo calls `restoreDeletedTransaction`, which re-inserts the row with its original id and every column (category, notes, net-zero pair, sale / bundle / trade links, review marker, receipt path), re-inserts the lot links and re-points the cleared references. The snapshot lives only in the open page: closing or reloading it, or letting the bar expire, makes the delete final. Verified on production data in a rolled-back transaction: links and lot references removed by the delete were restored identically. Bundle and trade deletes (which remove their own transactions) are not covered.
+
 ## Net-zero matching (added 2026-11-20)
 
 Pairs a charge with the transaction that cancels it exactly (a full refund, or a transfer out and back). Both rows get the same `net_zero_pair_id` and drop out of every Schedule C total (`bucketTransaction`, see data-flows.md). The rules live in `src/lib/netZero.ts` and the UI in `src/components/NetZeroMatch.tsx`.
