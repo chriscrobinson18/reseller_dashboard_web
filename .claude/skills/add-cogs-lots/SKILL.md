@@ -84,6 +84,12 @@ For each remaining charge, search Gmail. Card charges usually post 0–5 days af
 - Start narrow: `from:<retailer domain or name> after:<date − 10 days> before:<date + 3 days>`, plus the exact total, e.g. `"123.45"`.
 - Then widen: drop the amount, widen the window to −30/+7 days, and try "order", "receipt", "confirmation" or "shipped".
 - Open the candidate thread and read the **order total**, the **line items** (name, quantity, unit price or line subtotal) and the **order date**.
+- **Plain text missing the items?** Some big-box retailers' confirmations show only "N items" and the total in plain text, and some show only a "view full message" link. Then fetch the message with `get_message` using `messageFormat: FULL_CONTENT`. The result is too large to return, so it's saved to a file. Parse its `htmlBody` with a short script run with `python3 -I` instead of reading it:
+  - **image `alt` text** often carries the line, e.g. `alt="quantity 2 item <product name>"` or `alt="Product Image For: <product name>"`;
+  - strip tags and search the text for `Qty`, `Model #`, `Subtotal` and `$` amounts to get each line's price and the total;
+  - one email per order; a thread can hold several orders, so read each message, not just the first.
+  Example extraction: `re.findall(r'alt="([^"]*)"', html)`, keeping the alts that contain "quantity" or "Product Image".
+- **Card ending:** when the email shows the card's last four digits, it should match the charge's account. If it doesn't, that's a mismatch.
 
 **A match is valid only if** the merchant matches **and** the email's total, or a shipment's subtotal, equals the charge to the cent. Re-check every match against the other charges from that merchant, so no email is used twice and no charge gets two emails.
 
@@ -93,7 +99,11 @@ For each remaining charge, search Gmail. Card charges usually post 0–5 days af
 - the totals don't reconcile;
 - it's a multi-order drop where this order was cancelled (cancelled orders are net-zero pairs, which this skill skips).
 
-A foreign-currency order still works: its prices give the ratio.
+A foreign-currency order still works: its prices give the ratio. It can't match to the cent, so confirm it this way instead:
+- look up the official rate for the ship/charge date (Federal Reserve H.10, `fred.stlouisfed.org` series `DEXJPUS` for yen; other currencies have matching `DEX…` series);
+- `email total ÷ rate` should land within about 1% of the charge, since card networks use their own rate and the charge date can lag the ship date;
+- show the owner the implied rate (`email total ÷ charge`) next to the official rate.
+- **Foreign transaction fee:** a separate same-day fee row of about 3% of the charge belongs to that purchase. It's a cost of acquiring the inventory, so fold it into the same lots: `C` = charge + fee. Each lot gets one funding link to each charge, splitting cents by the same ratio, and `inventory_lots.transaction_id` points at the item charge. Both charges must end up fully allocated.
 
 ## Step 4: Build the lots (allocation math)
 
@@ -114,6 +124,8 @@ Work in **integer cents** throughout. `C` is the charge in cents (positive).
 6. **Orphaned lots:** before creating a lot, check for an active lot of the same item with **no** `inventory_lot_transactions` row and a purchase date within a few days of the charge. That may be this purchase with its link lost. If so, propose re-linking it instead of creating a duplicate.
 
 ## Step 5: Propose to the owner (no writes yet)
+
+**Unit check for each item type:** units bought (lots plus this plan plus pending charges) should equal units sold plus units on hand plus units in transit. Use the owner's physical count when they give one. A gap usually means a pending charge or a mislabeled sale. Name the charge or sale that closes it; don't create lots to fill it.
 
 Save the full plan as a scratchpad file, never in the repo. Show the owner a table per batch:
 
