@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import Modal, { Field, inputCls, ModalActions } from '../Modal'
 import { updateSale } from '../../lib/mutations'
-import { formatUSD } from '../../lib/utils'
+import { formatUSD, saleDisplayName } from '../../lib/utils'
 import { SPLIT_PAYMENT, validatePaymentSplits, parseSplitRows, splitRowsFrom, type SplitRow } from '../../lib/paymentMethods'
 import { PaymentMethodSelect, SplitPaymentEditor } from '../PaymentMethodInput'
 import type { Sale } from '../../lib/types'
@@ -19,6 +19,9 @@ interface Props {
 export default function EditSaleModal({ open, onClose, sale }: Props) {
   const qc = useQueryClient()
   const isBundleLine = !!sale.bundle_id
+  // The name the sale shows without a rename (linked item, else listing title).
+  const originalName = saleDisplayName({ ...sale, custom_name: null }) ?? ''
+  const [name, setName] = useState(saleDisplayName(sale) ?? '')
   const [platform, setPlatform] = useState(sale.platform ?? 'ebay')
   const [quantity, setQuantity] = useState(String(sale.quantity))
   const [salePrice, setSalePrice] = useState(String(sale.sale_price))
@@ -31,9 +34,15 @@ export default function EditSaleModal({ open, onClose, sale }: Props) {
   const [shipping, setShipping] = useState(sale.shipping_cost != null ? String(sale.shipping_cost) : '')
   const [error, setError] = useState<string | null>(null)
 
+  // Only a real change writes custom_name: blank or the original name clears it.
+  const trimmedName = name.trim()
+  const customName = !trimmedName || trimmedName === originalName ? null : trimmedName
+  const nameChanged = customName !== (sale.custom_name?.trim() || null)
+
   const mutation = useMutation({
     mutationFn: () => updateSale({
       id: sale.id,
+      ...(nameChanged ? { customName } : {}),
       source: sale.source,
       platform,
       quantity: parseInt(quantity, 10),
@@ -85,6 +94,12 @@ export default function EditSaleModal({ open, onClose, sale }: Props) {
             Linked payout / fee / shipping transactions will be updated to match.
           </p>
         )}
+        <Field
+          label="Name"
+          hint={customName ? `Original: ${originalName || '—'} (clear the field to go back)` : 'Rename how this sale shows in the app. Imports never change it.'}
+        >
+          <input value={name} onChange={e => setName(e.target.value)} placeholder={originalName} className={inputCls} />
+        </Field>
         <div className="grid grid-cols-2 gap-3">
           {!isBundleLine && (
             <>

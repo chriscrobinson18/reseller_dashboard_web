@@ -1,4 +1,5 @@
 import type { Sale } from './types'
+import { IN_PERSON_PLATFORMS } from './tieOut'
 
 /**
  * The Sale panel's "Inventory" box (2026-11-23): one state per sale and the
@@ -39,6 +40,37 @@ export function needsInventoryLink(sale: Sale): boolean {
   if (unitsTaken(sale) > 0) return false
   if (sale.return_status === 'full') return isKeptLinkNeeded(sale)
   return true
+}
+
+/**
+ * Why a sale needs the owner's attention (Sales page "Needs attention"
+ * filter, 2026-12-03). Empty = nothing to do. Reasons:
+ *  - needs_link: needsInventoryLink (no units taken; includes "kept · link needed").
+ *  - partly_covered: linked, but fewer units taken than sold (oversold).
+ *  - refund_unconfirmed: full refund, no units out, not yet confirmed as
+ *    came back / never shipped (kept-link-needed sales count as needs_link).
+ *  - no_payment_method: in-person sale without a payment rail, which the
+ *    Year-End Tie-Out can't match to a wallet deposit.
+ * Trade legs are handled by their trade and never listed.
+ */
+export type AttentionReason = 'needs_link' | 'partly_covered' | 'refund_unconfirmed' | 'no_payment_method'
+
+export const ATTENTION_LABELS: Record<AttentionReason, string> = {
+  needs_link: 'Needs inventory link',
+  partly_covered: 'Partly covered (oversold)',
+  refund_unconfirmed: 'Refund not confirmed',
+  no_payment_method: 'No payment method',
+}
+
+export function saleAttention(sale: Sale): AttentionReason[] {
+  if (sale.trade_id) return []
+  const out: AttentionReason[] = []
+  const units = unitsTaken(sale)
+  if (needsInventoryLink(sale)) out.push('needs_link')
+  if (sale.return_status !== 'full' && units > 0 && units < sale.quantity - Number(sale.refunded_quantity ?? 0)) out.push('partly_covered')
+  if (sale.return_status === 'full' && units === 0 && sale.inventory_status !== 'reconciled' && !isKeptLinkNeeded(sale)) out.push('refund_unconfirmed')
+  if (IN_PERSON_PLATFORMS.has((sale.platform || '').toLowerCase()) && !sale.payment_method) out.push('no_payment_method')
+  return out
 }
 
 export function unitsTaken(sale: Pick<Sale, 'inventory_movements'>): number {

@@ -20,7 +20,8 @@ Bank/manual/CSV-sourced money movements — the Schedule C source of truth for i
 | `date` | `'yyyy-MM-dd'` |
 | `amount` | **signed** numeric; negative = expense, positive = income |
 | `gross_amount` | optional, present on some rows (e.g. settlements) |
-| `merchant`, `type`, `notes`, `account_display` | |
+| `merchant`, `type`, `notes`, `account_display` | `merchant` is the bank descriptor on Plaid rows: matching logic (category rules, net-zero pairing, tie-out) reads it, and sync may replace it |
+| `custom_merchant` | nullable text — the owner's display name (migration `20261203130000_custom_names.sql`). **Never written by Plaid sync**; editable on bank rows. Shown via `merchantDisplayName()` (`src/lib/utils.ts`); searched alongside `merchant`. Not a review-locked field. |
 | `source` | `'plaid' \| 'manual' \| 'csv_import'` |
 | `type` | CHECK `inventory \| fee \| shipping \| other` (refund rows use `other`) |
 | `plaid_account_id` | Plaid account the row came from (null on rows the old cron inserted; backfill open in TASKS.md) |
@@ -76,6 +77,7 @@ The relational centerpiece — one row per sale event, FIFO-depletes inventory v
 | `return_status` | `'none' \| 'partial' \| 'full'` |
 | `refunded_quantity`, `refunded_amount` | populated by the `record_return` edge function (v21), driven from the web `ProcessReturnModal` (shipped 2026-07-10); decremented by `reverse_return` on return-edit |
 | `payment_method` | nullable text — how the buyer paid (`cash`, `venmo`, `cashapp`, `paypal`, `apple_pay`, `zelle`, `card`, `other`). **Orthogonal to `platform`**, which is *where* the sale happened: an eBay sale and a face-to-face sale can both settle over PayPal, and an in-person sale has no marketplace at all. Deliberately unconstrained — payment rails change faster than migrations, so the known list lives in `src/lib/paymentMethods.ts`. Null on sales predating the column. Holds the sentinel `'split'` when `payments` is set (and on every line of a split bundle). |
+| `custom_name` | nullable text — the owner's display name for the sale (migration `20261203130000_custom_names.sql`). **Never written by imports**: re-importing a platform report refreshes `item_name`, so a rename must live here. The app shows `saleDisplayName()` (`src/lib/utils.ts`): `custom_name`, else the linked item's name, else `item_name`; search matches all three. Not a review-locked field. |
 | `payments` | nullable jsonb — split-payment breakdown `[{"method":"cash","amount":60},{"method":"venmo","amount":40}]`, amounts summing to `sale_price`. Set only when `payment_method = 'split'` (check `sales_payments_shape`: ≥2 entries). Null on single-rail sales **and on bundle lines** — a split bundle's breakdown lives once on `sale_bundles.payments`. Added 2026-11-13 (`sale_payment_splits` migration). |
 | `sold_at` | full ISO timestamp (not just a date) |
 | `trade_id` | nullable FK to `trades`; set on the sale(s) for items given up in a trade. `ON DELETE SET NULL`. |
@@ -142,15 +144,17 @@ Funding links between a lot and the transaction(s) that paid for it — added by
 | `id`, `user_id`, `created_at` | |
 | `lot_id` | FK to `inventory_lots`, `ON DELETE CASCADE` |
 | `transaction_id` | FK to `transactions`, `ON DELETE CASCADE` (transactions are hard-deleted, so the link goes with it) |
-| `allocated_amount` | unsigned magnitude this transaction contributed to the lot's cost; `check (>= 0)` |
-| | `unique (lot_id, transaction_id)` |
+| `allocated_amount` | unsigned magnitude this transaction contributed to the lot's cost; `check (>= 0)`. **Sign comes from the transaction** (2026-12-01): a link to a charge (`amount < 0`) funds the lot; a link to a refund (`amount > 0`) is a [purchase credit](features/inventory.md#purchase-credits) that reduces it |
+| | `returned_quantity` | int ≥ 0, default 0 (2026-12-02). On a refund link: units that refund took back out of the lot |
+| `return_fee` | numeric ≥ 0, default 0 (2026-12-02). On a refund link: returned units' cost the refund didn't cover (restocking fee); expensed, not inventory |
+| `unique (lot_id, transaction_id)` |
 
 **This table is the source of truth for the web client.** `inventory_lots.transaction_id` is kept as a denormalized mirror of the *primary* (oldest) link, purely so the sibling iOS app keeps working. Don't add new web reads against that column.
 
 That mirror is maintained by the **`inventory_lot_transactions_sync_primary` trigger** (`sync_lot_primary_transaction()`, added 2026-07-24), which fires on insert/update/delete and recomputes the column in one statement. Do **not** maintain it from client code: the original client-side read-then-write raced — a concurrent link and unlink on the same lot could interleave so the stale reader won and left `transaction_id` pointing at an already-deleted link. The FK still resolved, so nothing errored; iOS simply showed a purchase link the web app no longer had. Being a trigger also keeps it correct for writers the web client never sees, including `ON DELETE CASCADE` from a hard-deleted transaction.
 
 Two sums matter, and they answer different questions:
-- **Per lot** — `sum(allocated_amount)` should equal `quantity_purchased * unit_cost`. Shortfall = the lot isn't fully funded (a payment method is missing). Surfaced in `LotTransactionSlideOver`.
+- **Per lot** — charges minus credits and return fees (`netLotFunding`) should equal `quantity_purchased * unit_cost`. Shortfall = the lot isn't fully funded (a payment method is missing). Surfaced in `LotTransactionSlideOver`.
 - **Per transaction** — `sum(allocated_amount)` should equal `abs(transactions.amount)`. Shortfall = part of the purchase hasn't become inventory yet. Surfaced in `TransactionInventorySection`.
 
 Migration backfills one link per already-linked lot at its full cost, so pre-existing data reconciles unchanged.
@@ -307,6 +311,7 @@ Committed in [`supabase/functions/`](../supabase/functions/): `record_sale`, `re
 ## Postgres RPCs
 
 - **`link_sale_to_item(p_sale_id uuid, p_item_id uuid) returns jsonb`** (migration `20261112120000_link_sale_to_item.sql`, added 2026-11-12): links an existing unlinked sale to an item **and FIFO-depletes its lots**, the same as `record_sale` does for new sales. Lots bought on/before the sale date are used first (oldest purchase first), then later lots (presales). It writes `inventory_movements`, sets `sales.item_id` and sets `inventory_status` to `ok` or `oversold`, and returns `{consumed, unfulfilled}`. It refuses a sale that already has movements. `SECURITY INVOKER` (the caller's RLS applies); executable by `authenticated` only. Called by `linkSaleToItem` in `mutations.ts`. Before this, linking only set `item_id`, so linked units stayed "on hand".
+- **`unlink_sale_from_item(p_sale_id uuid) returns jsonb`** (migration `20261203120000_unlink_sale_from_item.sql`, added 2026-12-03): the reverse of `link_sale_to_item`. Every unit in the sale's `inventory_movements` goes back to its own lot, the movements are deleted and `sales.item_id` is cleared. Status: `ok`, or for a fully refunded sale (buyer kept it / lost) `oversold` with no units ("kept · link needed"). Returns `{units_restored, movements_removed}`. It refuses trade sales, a sale with an in-app return that put units back (undo the return first), and any restore that would push a lot above `quantity_purchased`. All-or-nothing. The sale's money and transactions are untouched: Schedule C income doesn't change, only the sale's cost of goods sold. `SECURITY INVOKER`; `authenticated` only (owner-review locks still apply). Called by `unlinkSaleFromItem` in `mutations.ts`.
 
 - **`public.reverse_sale(p_sale_id uuid) RETURNS json`** ([migration](../supabase/migrations/20260623120000_reverse_sale_rpc.sql)) — `SECURITY DEFINER`, granted to `authenticated`. Locks the sale row, verifies `auth.uid()` matches `sales.user_id`, FOR UPDATE-locks the affected lot rows, restores `quantity_remaining`, deletes movements + linked manual transactions, soft-deletes the sale. Raises `sale_not_found` / `forbidden` / `already_deleted` on edge cases. Called only by the `reverse_sale` edge function; not exposed to the JS client directly.
 

@@ -18,6 +18,9 @@ The footer count reflects the active view — items in By Item, lots in By Date.
 
 ## List view (By Item)
 
+- **Sorting (2026-12-03): By Item: Item, Category, In Stock, Value at Cost, Avg Cost, Lots (default A→Z). By Date: Date, Item, Purchased, Remaining, Unit Cost, Lot Cost, Purchase Tx (default newest first). every column header sorts (click again to reverse) via the shared `SortableTh` (`src/components/SortableTh.tsx`) and `sortRows` / `useSort` (`src/lib/sortRows.ts`): stable, number-aware text ("Box 2" before "Box 10"), empty values last; text columns start A→Z, numbers and dates high→low. Phones get a Sort dropdown instead of headers. The default order is unchanged.**
+
+
 - Expandable rows (`expandedIds: Set<string>`, click anywhere on the item row to toggle) revealing a sub-table of that item's lots.
 - Header totals: item count, total units in stock (sum across ALL items' lots, not just filtered/visible ones), total value at cost.
 - Per-item row: name, category (free-text product category — NOT a Schedule C category), units in stock, value at cost, avg cost, lot count, expand chevron. "Sold out" label when `unitsInStock === 0`.
@@ -149,6 +152,35 @@ Basis: $35.00
 ```
 
 Each adjustment row can be removed individually; deleting the lot cascades a soft-delete to its adjustments but **keeps** their transactions — the fee was really paid, so the deduction stands (same reasoning as `deleteSale`).
+
+## Purchase credits
+
+*Added 2026-12-01; returned items and purchase search 2026-12-02.* One flow handles every refund on inventory you bought: **items sent back** (a return, with or without a restocking fee) and **goods kept** (price match, rebate, partial refund for a damaged item). Tax-wise a return removes the goods and a kept-goods refund is a purchase allowance that lowers their cost (Treas. Reg. §1.471-3(b): inventory cost is the invoice price less trade or other discounts). Either way the refund stays a `cost_of_goods` transaction, so **Schedule C is unchanged**: purchases are net of it in the year it arrived.
+
+**How to use it:** open the refund in Expenses (a positive `cost_of_goods` row). **Refund applied to purchase** (`PurchaseCreditSection`) → **Apply to a purchase**:
+1. **Find the purchase.** Cost of Goods charges with lots from the year before the refund, same merchant first. Type to filter by merchant and/or amount (`walmart 129`, `$129.99`, `lego`).
+2. **Units sent back** per lot (0 = kept). Only unsold units can be returned.
+3. **Refund amount** (defaults to what's left of the refund; one refund can be split across several purchases).
+4. A **preview** shows each lot after the refund (units, cost per unit, "lot closes"), any restocking fee, and warns when a price adjustment reaches units already sold. **Apply refund** writes it; the × on an applied lot undoes it (returned units go back in, cost restored).
+
+**The money math** (`splitPurchaseCredit`, `src/lib/lotCost.ts`, unit-tested):
+- **No units returned:** a price adjustment split across the purchase's lots by what the charge paid for each (`distributeCredit`), in whole cents, moving cents so each lot lands on an exact per-unit price where possible.
+- **Units returned, refund ≤ their cost:** the refund covers the returned units at cost. Any shortfall is a **return fee** (restocking fee): it stays an expense inside cost of goods and is **not carried in inventory**, so the kept units keep their price. Example: 3 × $100, 1 returned for $90 → 2 × $100 kept, $10 fee.
+- **Units returned, refund > their cost** (tax or shipping refunded too): the returned units come off at cost and the excess is a price adjustment on the units kept. If nothing was kept, it's refused.
+
+**What it stores:** one `inventory_lot_transactions` row per affected lot, pointing at the refund. `allocated_amount` (magnitude) is the refund applied to that lot; the sign comes from the transaction (charges `amount < 0` fund the lot, refunds `amount > 0` reduce it). `returned_quantity` and `return_fee` (migration `20261202120000_lot_link_returns.sql`) record the return so it can be shown and undone. A partial return lowers the lot's `quantity_purchased` and `quantity_remaining`; returning **every** unit closes the lot (soft delete), because a lot must hold at least one unit. Closed-by-return lots still show on the purchase and the refund (`fetchLotsForTransaction` → `returned_all`), so both keep adding up. Undo reopens it.
+
+**Cost per unit** is recomputed from the links (never by subtracting a delta, so apply/undo round-trips exactly): `initial_unit_cost = (Σ charges − Σ (credits + return fees)) / quantity_purchased` (`unitCostAfterCredits`), then `recomputeLotBasis` folds grading adjustments back in for `unit_cost`. A single multi-unit lot whose net doesn't divide evenly rounds its unit price by under a cent (same tolerance as `basisFromAdjustments`).
+
+**Guards** (`planPurchaseCredit`): the refund must be posted (not pending), Cost of Goods, not in a net-zero pair and not a trade row; the purchase must be a Cost of Goods charge on or before the refund date, with lots; the amount can't exceed what's left of the refund; returned units can't exceed the unsold units; every lot must be fully funded by its links (a part-funded split-tender lot is refused: fix its funding first). Lots from a breakdown are refused: adjust the cards in the breakdown instead.
+
+**Effects:**
+- **Sale profit:** sales read the lot's `unit_cost`, so a price adjustment updates every sale from those lots (including ones already sold). A return doesn't change the per-unit cost.
+- **Ending inventory:** returned units are gone from `quantity_remaining`, and kept units carry the net cost, so Part III's lot-based estimate matches.
+- **Reconciliation:** the charge stays fully allocated (gross) and its lot rows show "N returned", "refund −$X", "fee $X". The refund shows "Applied $X of $Y". `LotTransactionSlideOver` nets refunds and fees out of "Funded" and shows them as non-editable rows; × undoes.
+- **Worklist:** Expenses → Inventory filter → **"Refunds not applied to a purchase"** lists Cost of Goods refunds (not net-zero paired, not trades) with less applied than the refund.
+
+**Caveats:** if the refund transaction is ever deleted (a Plaid pending→posted swap replaces the row), its links cascade away: the lot keeps the lowered cost or quantity with nothing recording why, and `LotTransactionSlideOver` shows the lot as over-funded. Re-apply from the posted refund (for a return, add the units back with Edit lot first). Writes are sequential client calls, not one database transaction, like the rest of the lot mutations.
 
 ## Opening a box (UI: "Breakdown Inventory")
 

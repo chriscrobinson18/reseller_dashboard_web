@@ -1,4 +1,6 @@
 import { useState, useMemo, Fragment } from 'react'
+import { SortableTh } from '../components/SortableTh'
+import { useSort, sortRows, type SortDir } from '../lib/sortRows'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { ArrowLeftRight, ChevronDown, ChevronRight, Plus, Pencil, Trash2, Receipt, PackageOpen } from 'lucide-react'
 import { formatUSD, formatDate } from '../lib/utils'
@@ -532,8 +534,14 @@ function lotDate(lot: InventoryLot): string {
  * view: this is the shape you want when reconciling purchases against bank
  * transactions chronologically.
  */
-function LotLedger({ rows, onEditLot, onDeleteLot, onTradePillClick, onBoxPillClick, onTxClick, onAddCost, onDeleteAdjustment, expandedBasis, onToggleBasis }: {
+type LotSortField = 'date' | 'item' | 'purchased' | 'remaining' | 'unit' | 'cost' | 'tx'
+type ItemSortField = 'item' | 'category' | 'stock' | 'value' | 'avg' | 'lots'
+
+function LotLedger({ rows, onEditLot, onDeleteLot, onTradePillClick, onBoxPillClick, onTxClick, onAddCost, onDeleteAdjustment, expandedBasis, onToggleBasis, sortField, sortDir, onSort }: {
   rows: LedgerRow[]
+  sortField: LotSortField
+  sortDir: SortDir
+  onSort: (field: LotSortField) => void
   onEditLot: (lot: InventoryLot) => void
   onDeleteLot: (lot: InventoryLot) => void
   onTradePillClick: (tradeId: string) => void
@@ -548,13 +556,13 @@ function LotLedger({ rows, onEditLot, onDeleteLot, onTradePillClick, onBoxPillCl
     <table className="w-full text-sm">
       <thead className="sticky top-0 bg-gray-50 border-b border-gray-200 z-10">
         <tr>
-          <th className="text-left px-4 py-2.5 text-xs font-medium text-gray-500 w-32">Date</th>
-          <th className="text-left px-4 py-2.5 text-xs font-medium text-gray-500">Item</th>
-          <th className="text-center px-3 py-2.5 text-xs font-medium text-gray-500 w-24">Purchased</th>
-          <th className="text-center px-3 py-2.5 text-xs font-medium text-gray-500 w-24">Remaining</th>
-          <th className="text-right px-3 py-2.5 text-xs font-medium text-gray-500 w-24">Unit Cost</th>
-          <th className="text-right px-3 py-2.5 text-xs font-medium text-gray-500 w-28">Lot Cost</th>
-          <th className="text-left px-3 py-2.5 text-xs font-medium text-gray-500 w-36">Purchase Tx</th>
+          <SortableTh field="date" label="Date" className="w-32" sortField={sortField} sortDir={sortDir} onSort={onSort} />
+          <SortableTh field="item" label="Item" sortField={sortField} sortDir={sortDir} onSort={onSort} />
+          <SortableTh field="purchased" label="Purchased" align="center" className="w-24" compact sortField={sortField} sortDir={sortDir} onSort={onSort} />
+          <SortableTh field="remaining" label="Remaining" align="center" className="w-24" compact sortField={sortField} sortDir={sortDir} onSort={onSort} />
+          <SortableTh field="unit" label="Unit Cost" align="right" className="w-24" compact sortField={sortField} sortDir={sortDir} onSort={onSort} />
+          <SortableTh field="cost" label="Lot Cost" align="right" className="w-28" compact sortField={sortField} sortDir={sortDir} onSort={onSort} />
+          <SortableTh field="tx" label="Purchase Tx" className="w-36" compact sortField={sortField} sortDir={sortDir} onSort={onSort} />
           <th className="w-16" />
         </tr>
       </thead>
@@ -654,6 +662,9 @@ type InventoryView = 'item' | 'date'
 export default function InventoryPage() {
   const [search, setSearch] = useState('')
   const [inStockOnly, setInStockOnly] = useState(false)
+  // Column sorting. Defaults match the old fixed order: items A→Z, lots newest first.
+  const itemSort = useSort<ItemSortField>('item', 'asc', ['item', 'category'])
+  const lotSort = useSort<LotSortField>('date', 'desc', ['item', 'tx'])
   const [view, setView] = useState<InventoryView>('item')
   const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set())
   const [showAddItem, setShowAddItem] = useState(false)
@@ -755,6 +766,31 @@ export default function InventoryPage() {
     })
   }, [filtered])
 
+  const sortedItems = useMemo(() => sortRows(filtered, (item): string | number | null => {
+    const lots = item.inventory_lots ?? []
+    switch (itemSort.sortField) {
+      case 'item': return item.name
+      case 'category': return item.category || null
+      case 'lots': return lots.length
+      default: {
+        const sm = getItemSummary(lots)
+        return itemSort.sortField === 'stock' ? sm.unitsInStock : itemSort.sortField === 'value' ? sm.totalValue : sm.avgCost
+      }
+    }
+  }, itemSort.sortDir), [filtered, itemSort.sortField, itemSort.sortDir])
+
+  const sortedLedger = useMemo(() => sortRows(ledgerRows, ({ lot, itemName }): string | number | null => {
+    switch (lotSort.sortField) {
+      case 'date': return lotDate(lot)
+      case 'item': return itemName
+      case 'purchased': return lot.quantity_purchased
+      case 'remaining': return lot.quantity_remaining
+      case 'unit': return lot.unit_cost
+      case 'cost': return lot.quantity_purchased * lot.unit_cost
+      case 'tx': return lotLinkLabel(lot)
+    }
+  }, lotSort.sortDir), [ledgerRows, lotSort.sortField, lotSort.sortDir])
+
   const totals = useMemo(() => {
     const allLots = items.flatMap(i => i.inventory_lots ?? [])
     const totalUnits = allLots.reduce((s, l) => s + l.quantity_remaining, 0)
@@ -830,6 +866,38 @@ export default function InventoryPage() {
                 </button>
               ))}
             </div>
+            {/* Phones have no column headers: sort lives here. */}
+            {view === 'item' ? (
+              <select
+                value={`${itemSort.sortField}:${itemSort.sortDir}`}
+                onChange={e => { const [f, d] = e.target.value.split(':') as [ItemSortField, SortDir]; itemSort.setSortField(f); itemSort.setSortDir(d) }}
+                aria-label="Sort"
+                className="md:hidden border border-gray-200 rounded-lg px-2 py-1 text-xs text-gray-700 bg-white"
+              >
+                <option value="item:asc">Name A–Z</option>
+                <option value="item:desc">Name Z–A</option>
+                <option value="stock:desc">Most in stock</option>
+                <option value="value:desc">Highest value</option>
+                <option value="avg:desc">Highest avg cost</option>
+                <option value="lots:desc">Most lots</option>
+                <option value="category:asc">Category A–Z</option>
+              </select>
+            ) : (
+              <select
+                value={`${lotSort.sortField}:${lotSort.sortDir}`}
+                onChange={e => { const [f, d] = e.target.value.split(':') as [LotSortField, SortDir]; lotSort.setSortField(f); lotSort.setSortDir(d) }}
+                aria-label="Sort"
+                className="md:hidden border border-gray-200 rounded-lg px-2 py-1 text-xs text-gray-700 bg-white"
+              >
+                <option value="date:desc">Newest first</option>
+                <option value="date:asc">Oldest first</option>
+                <option value="cost:desc">Lot cost: high → low</option>
+                <option value="unit:desc">Unit cost: high → low</option>
+                <option value="remaining:desc">Most remaining</option>
+                <option value="item:asc">Item A–Z</option>
+                <option value="tx:asc">Purchase link</option>
+              </select>
+            )}
           </div>
           {/* Phones: three equal buttons with short labels; md+: original row. */}
           <div className="grid grid-cols-3 gap-2 md:flex md:items-center">
@@ -907,13 +975,16 @@ export default function InventoryPage() {
           ) : (
             <>
             <div className="md:hidden p-3 space-y-2">
-              {ledgerRows.map(({ lot, itemName }) => (
+              {sortedLedger.map(({ lot, itemName }) => (
                 <MobileLotCard key={lot.id} lot={lot} itemName={itemName} valueMode="lot" a={lotActionsFor(itemName)} />
               ))}
             </div>
             <div className="hidden md:block">
             <LotLedger
-              rows={ledgerRows}
+              rows={sortedLedger}
+              sortField={lotSort.sortField}
+              sortDir={lotSort.sortDir}
+              onSort={lotSort.toggleSort}
               onEditLot={setEditLot}
               onDeleteLot={setDeleteLotTarget}
               onTradePillClick={setOpenTradeId}
@@ -934,7 +1005,7 @@ export default function InventoryPage() {
           <>
           <div className="md:hidden">
             <MobileItemList
-              items={filtered}
+              items={sortedItems}
               expandedIds={expandedIds}
               onToggleExpand={toggleExpand}
               onEditItem={setEditItem}
@@ -946,17 +1017,17 @@ export default function InventoryPage() {
           <table className="hidden md:table w-full text-sm">
             <thead className="sticky top-0 bg-gray-50 border-b border-gray-200 z-10">
               <tr>
-                <th className="text-left px-4 py-2.5 text-xs font-medium text-gray-500">Item</th>
-                <th className="text-left px-4 py-2.5 text-xs font-medium text-gray-500 w-28">Category</th>
-                <th className="text-center px-4 py-2.5 text-xs font-medium text-gray-500 w-24">In Stock</th>
-                <th className="text-right px-4 py-2.5 text-xs font-medium text-gray-500 w-28">Value at Cost</th>
-                <th className="text-right px-4 py-2.5 text-xs font-medium text-gray-500 w-28">Avg Cost</th>
-                <th className="text-center px-4 py-2.5 text-xs font-medium text-gray-500 w-16">Lots</th>
+                <SortableTh field="item" label="Item" sortField={itemSort.sortField} sortDir={itemSort.sortDir} onSort={itemSort.toggleSort} />
+                <SortableTh field="category" label="Category" className="w-28" sortField={itemSort.sortField} sortDir={itemSort.sortDir} onSort={itemSort.toggleSort} />
+                <SortableTh field="stock" label="In Stock" align="center" className="w-24" sortField={itemSort.sortField} sortDir={itemSort.sortDir} onSort={itemSort.toggleSort} />
+                <SortableTh field="value" label="Value at Cost" align="right" className="w-28" sortField={itemSort.sortField} sortDir={itemSort.sortDir} onSort={itemSort.toggleSort} />
+                <SortableTh field="avg" label="Avg Cost" align="right" className="w-28" sortField={itemSort.sortField} sortDir={itemSort.sortDir} onSort={itemSort.toggleSort} />
+                <SortableTh field="lots" label="Lots" align="center" className="w-16" sortField={itemSort.sortField} sortDir={itemSort.sortDir} onSort={itemSort.toggleSort} />
                 <th className="w-8" />
               </tr>
             </thead>
             <tbody>
-              {filtered.map(item => {
+              {sortedItems.map(item => {
                 const lots = item.inventory_lots ?? []
                 const summary = getItemSummary(lots)
                 const isExpanded = expandedIds.has(item.id)

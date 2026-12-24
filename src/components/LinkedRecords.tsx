@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from 'react-router-dom'
 import { ArrowUpRight, Link2 } from 'lucide-react'
 import { supabase } from '../lib/supabase'
-import { formatUSD, formatShortDate } from '../lib/utils'
+import { formatUSD, formatShortDate, saleDisplayName, merchantDisplayName } from '../lib/utils'
 import { recordHref, type RecordKind } from '../lib/nav'
 
 /**
@@ -29,8 +29,8 @@ interface Entry {
 }
 type Group = { title: string; entries: Entry[] }
 
-type TxRow = { id: string; date: string; amount: number; merchant: string | null; schedule_c_category: string | null }
-type SaleRow = { id: string; sold_at: string; sale_price: number | null; quantity: number | null; item_name: string | null; product_name: string | null; platform: string | null; deleted_at: string | null; bundle_id: string | null; trade_id: string | null; items: { name: string } | null }
+type TxRow = { id: string; date: string; amount: number; merchant: string | null; custom_merchant?: string | null; schedule_c_category: string | null }
+type SaleRow = { id: string; sold_at: string; sale_price: number | null; quantity: number | null; item_name: string | null; product_name: string | null; custom_name?: string | null; platform: string | null; deleted_at: string | null; bundle_id: string | null; trade_id: string | null; items: { name: string } | null }
 type LotRow = { id: string; purchase_date: string | null; created_at: string; quantity_purchased: number; quantity_remaining: number; unit_cost: number; deleted_at: string | null; trade_id: string | null; box_opening_id: string | null; items: { name: string } | null }
 
 const uniq = (xs: (string | null | undefined)[]) => [...new Set(xs.filter((x): x is string => !!x))]
@@ -43,11 +43,11 @@ async function rows<T>(p: PromiseLike<{ data: unknown; error: unknown }>): Promi
 
 async function txByIds(ids: string[]): Promise<TxRow[]> {
   if (!ids.length) return []
-  return rows<TxRow>(supabase.from('transactions').select('id, date, amount, merchant, schedule_c_category').in('id', ids).order('date'))
+  return rows<TxRow>(supabase.from('transactions').select('id, date, amount, merchant, custom_merchant, schedule_c_category').in('id', ids).order('date'))
 }
 async function salesByIds(ids: string[]): Promise<SaleRow[]> {
   if (!ids.length) return []
-  return rows<SaleRow>(supabase.from('sales').select('id, sold_at, sale_price, quantity, item_name, product_name, platform, deleted_at, bundle_id, trade_id, items(name)').in('id', ids).order('sold_at'))
+  return rows<SaleRow>(supabase.from('sales').select('id, sold_at, sale_price, quantity, item_name, product_name, custom_name, platform, deleted_at, bundle_id, trade_id, items(name)').in('id', ids).order('sold_at'))
 }
 const LOT_SELECT = 'id, purchase_date, created_at, quantity_purchased, quantity_remaining, unit_cost, deleted_at, trade_id, box_opening_id, items(name)'
 async function lotsByIds(ids: string[]): Promise<LotRow[]> {
@@ -60,9 +60,9 @@ async function lotIdsForSales(saleIds: string[]): Promise<string[]> {
   return uniq(m.map(r => r.inventory_lot_id))
 }
 
-const txEntry = (t: TxRow): Entry => ({ kind: 'transaction', id: t.id, label: t.merchant ?? 'Transaction', sub: formatShortDate(t.date), amount: t.amount })
+const txEntry = (t: TxRow): Entry => ({ kind: 'transaction', id: t.id, label: merchantDisplayName(t) ?? 'Transaction', sub: formatShortDate(t.date), amount: t.amount })
 const saleEntry = (s: SaleRow): Entry => ({
-  kind: 'sale', id: s.id, label: s.items?.name ?? s.item_name ?? s.product_name ?? 'Sale',
+  kind: 'sale', id: s.id, label: saleDisplayName(s) ?? 'Sale',
   sub: [formatShortDate(s.sold_at.slice(0, 10)), s.platform, (s.quantity ?? 1) > 1 ? `qty ${s.quantity}` : null].filter(Boolean).join(' · '),
   amount: s.sale_price, deleted: !!s.deleted_at,
 })
@@ -93,8 +93,8 @@ async function loadGroups(kind: RecordKind, id: string): Promise<Group[]> {
   if (kind === 'sale') {
     const [sale] = await salesByIds([id])
     add('Inventory lots used', (await lotsByIds(await lotIdsForSales([id]))).map(lotEntry))
-    add('Transactions', (await rows<TxRow>(supabase.from('transactions').select('id, date, amount, merchant, schedule_c_category').eq('related_sale_id', id).order('date'))).map(txEntry))
-    add('Paid directly (profit only)', (await rows<TxRow>(supabase.from('transactions').select('id, date, amount, merchant, schedule_c_category').eq('profit_sale_id', id).order('date'))).map(txEntry))
+    add('Transactions', (await rows<TxRow>(supabase.from('transactions').select('id, date, amount, merchant, custom_merchant, schedule_c_category').eq('related_sale_id', id).order('date'))).map(txEntry))
+    add('Paid directly (profit only)', (await rows<TxRow>(supabase.from('transactions').select('id, date, amount, merchant, custom_merchant, schedule_c_category').eq('profit_sale_id', id).order('date'))).map(txEntry))
     if (sale?.bundle_id) add('Bundle', [{ kind: 'bundle', id: sale.bundle_id, label: 'Part of a bundle sale' }])
     if (sale?.trade_id) add('Trade', [{ kind: 'trade', id: sale.trade_id, label: 'Given in a trade' }])
   }
@@ -113,22 +113,22 @@ async function loadGroups(kind: RecordKind, id: string): Promise<Group[]> {
     if (tx?.trade_id) add('Trade', [{ kind: 'trade', id: tx.trade_id, label: 'Trade' }])
     add('Breakdowns', boxes.map(b => ({ kind: 'breakdown' as const, id: b.id, label: b.box_name ?? 'Breakdown', sub: b.opened_at ? formatShortDate(b.opened_at) : undefined })))
     if (tx?.net_zero_pair_id) {
-      add('Net-zero partner', (await rows<TxRow>(supabase.from('transactions').select('id, date, amount, merchant, schedule_c_category')
+      add('Net-zero partner', (await rows<TxRow>(supabase.from('transactions').select('id, date, amount, merchant, custom_merchant, schedule_c_category')
         .eq('net_zero_pair_id', tx.net_zero_pair_id).neq('id', id))).map(txEntry))
     }
   }
 
   if (kind === 'bundle') {
-    const sales = await rows<SaleRow>(supabase.from('sales').select('id, sold_at, sale_price, quantity, item_name, product_name, platform, deleted_at, bundle_id, trade_id, items(name)').eq('bundle_id', id).order('sold_at'))
+    const sales = await rows<SaleRow>(supabase.from('sales').select('id, sold_at, sale_price, quantity, item_name, product_name, custom_name, platform, deleted_at, bundle_id, trade_id, items(name)').eq('bundle_id', id).order('sold_at'))
     add('Sales in this bundle', sales.map(saleEntry))
     add('Inventory lots used', (await lotsByIds(await lotIdsForSales(sales.map(s => s.id)))).map(lotEntry))
-    add('Transactions', (await rows<TxRow>(supabase.from('transactions').select('id, date, amount, merchant, schedule_c_category').eq('related_bundle_id', id).order('date'))).map(txEntry))
+    add('Transactions', (await rows<TxRow>(supabase.from('transactions').select('id, date, amount, merchant, custom_merchant, schedule_c_category').eq('related_bundle_id', id).order('date'))).map(txEntry))
   }
 
   if (kind === 'trade') {
-    add('Sales (given)', (await rows<SaleRow>(supabase.from('sales').select('id, sold_at, sale_price, quantity, item_name, product_name, platform, deleted_at, bundle_id, trade_id, items(name)').eq('trade_id', id).order('sold_at'))).map(saleEntry))
+    add('Sales (given)', (await rows<SaleRow>(supabase.from('sales').select('id, sold_at, sale_price, quantity, item_name, product_name, custom_name, platform, deleted_at, bundle_id, trade_id, items(name)').eq('trade_id', id).order('sold_at'))).map(saleEntry))
     add('Lots (received)', (await rows<LotRow>(supabase.from('inventory_lots').select(LOT_SELECT).eq('trade_id', id).order('purchase_date'))).map(lotEntry))
-    add('Transactions', (await rows<TxRow>(supabase.from('transactions').select('id, date, amount, merchant, schedule_c_category').eq('trade_id', id).order('date'))).map(txEntry))
+    add('Transactions', (await rows<TxRow>(supabase.from('transactions').select('id, date, amount, merchant, custom_merchant, schedule_c_category').eq('trade_id', id).order('date'))).map(txEntry))
   }
 
   if (kind === 'breakdown') {

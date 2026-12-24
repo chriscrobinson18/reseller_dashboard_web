@@ -90,6 +90,13 @@ describe('scheduleCExportRows', () => {
     expect(rows.map(r => [r[TYPE], r[AMOUNT]])).toEqual([['Income', '4.67'], ['Expense', '0.92']])
   })
 
+  it("uses the owner's rename (custom_name) as the sale's name, else the listing name", () => {
+    const renamed = scheduleCExportRows([], [], [sale({ custom_name: 'Charizard UPC (cash + Zelle)', item_name: '1/2 Charizard X UPC' })])
+    expect(renamed.every(r => r[MERCHANT] === 'Charizard UPC (cash + Zelle)')).toBe(true)
+    const blank = scheduleCExportRows([], [], [sale({ custom_name: '  ' })])
+    expect(blank[0][MERCHANT]).toBe('Card')
+  })
+
   it('skips deleted sales and adds bundle-level fee/shipping rows once', () => {
     const rows = scheduleCExportRows([], [], [sale({ deleted_at: '2026-02-01' })], [
       { fees: 7, shipping_cost: 4, sold_at: '2026-01-21', platform: 'ebay', external_order_id: 'B9' },

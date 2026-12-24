@@ -3,9 +3,11 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { Plus, Link2, Pencil, Trash2, RotateCcw } from 'lucide-react'
 import { supabase } from '../lib/supabase'
 import { getPeriodRange, type PeriodPreset } from '../lib/periods'
-import { formatUSD, formatDate, selectRange } from '../lib/utils'
+import { formatUSD, formatDate, selectRange, saleDisplayName } from '../lib/utils'
 import { deleteSale, resolveSaleRefund, type RefundOutcome } from '../lib/mutations'
 import PeriodPicker from '../components/PeriodPicker'
+import { SortableTh } from '../components/SortableTh'
+import { useSort, sortRows } from '../lib/sortRows'
 import SlideOver from '../components/SlideOver'
 import { ReviewBadge, ReviewControl } from '../components/ReviewMarker'
 import ConfirmDialog from '../components/ConfirmDialog'
@@ -20,7 +22,7 @@ import type { Sale } from '../lib/types'
 import { fetchAllRows } from '../lib/fetchAll'
 import { fetchDirectCosts } from '../lib/directCosts'
 import SaleInventoryBox from '../components/SaleInventoryBox'
-import { unitsTaken, needsInventoryLink, isKeptLinkNeeded } from '../lib/saleInventory'
+import { unitsTaken, needsInventoryLink, isKeptLinkNeeded, saleAttention, ATTENTION_LABELS, type AttentionReason } from '../lib/saleInventory'
 import LinkedRecords from '../components/LinkedRecords'
 import { useDeepLink } from '../lib/nav'
 import TradeDetailSlideOver from '../components/TradeDetailSlideOver'
@@ -49,6 +51,16 @@ async function fetchSaleById(id: string): Promise<{ sale: Sale | null; netPayout
   const r = await fetchSales(null, null, data.bundle_id ? { bundleId: data.bundle_id } : { id })
   return { sale: r.sales.find(s => s.id === id) ?? null, netPayoutBySale: r.netPayoutBySale }
 }
+
+/** Ids per `.in()` request: they travel in the URL, which has a size limit. */
+const ID_BATCH = 200
+function chunk<T>(xs: T[], n: number): T[][] {
+  const out: T[][] = []
+  for (let i = 0; i < xs.length; i += n) out.push(xs.slice(i, i + n))
+  return out
+}
+
+const EMPTY_SALES: { sales: Sale[]; netPayoutBySale: Record<string, number> } = { sales: [], netPayoutBySale: {} }
 
 async function fetchSales(start: string | null, end: string | null, narrow?: { id?: string; bundleId?: string }): Promise<{
   sales: Sale[]
@@ -80,12 +92,17 @@ async function fetchSales(start: string | null, end: string | null, narrow?: { i
   const saleIds = sales.map(s => s.id)
   let netPayoutBySale: Record<string, number> = {}
   if (saleIds.length > 0) {
-    const txns = await fetchAllRows<{ related_sale_id: string | null; amount: number }>((from, to) => supabase
-      .from('transactions')
-      .select('related_sale_id, amount')
-      .in('related_sale_id', saleIds)
-      .order('id')
-      .range(from, to))
+    // In batches: the id list goes in the URL, and a full year (~600 sales)
+    // overflowed the request, so the whole page failed to load (2026-12-03).
+    const txns: { related_sale_id: string | null; amount: number }[] = []
+    for (const batch of chunk(saleIds, ID_BATCH)) {
+      txns.push(...await fetchAllRows<{ related_sale_id: string | null; amount: number }>((from, to) => supabase
+        .from('transactions')
+        .select('related_sale_id, amount')
+        .in('related_sale_id', batch)
+        .order('id')
+        .range(from, to)))
+    }
     netPayoutBySale = txns.reduce((acc, t) => {
       acc[t.related_sale_id!] = (acc[t.related_sale_id!] ?? 0) + t.amount
       return acc
@@ -98,11 +115,15 @@ async function fetchSales(start: string | null, end: string | null, narrow?: { i
   // by line price: a $100 line in a $200 order bears half the fee.
   const bundleIds = [...new Set(sales.map(s => s.bundle_id).filter(Boolean))] as string[]
   if (bundleIds.length > 0) {
-    const { data: bundles, error: bErr } = await supabase
-      .from('sale_bundles')
-      .select('id, fees, shipping_cost')
-      .in('id', bundleIds)
-    if (bErr) throw bErr
+    const bundles: { id: string; fees: number | null; shipping_cost: number | null }[] = []
+    for (const batch of chunk(bundleIds, ID_BATCH)) {
+      const { data, error: bErr } = await supabase
+        .from('sale_bundles')
+        .select('id, fees, shipping_cost')
+        .in('id', batch)
+      if (bErr) throw bErr
+      bundles.push(...(data ?? []))
+    }
 
     const grossByBundle: Record<string, number> = {}
     for (const s of sales) {
@@ -263,8 +284,14 @@ function SaleDetail({ sale, netPayoutBySale, onLinkItem, onEdit, onDelete, onPro
       <div className="bg-gray-50 rounded-xl p-4">
         <div className="text-2xl font-bold text-gray-900 tabular-nums">{formatUSD(sale.sale_price)}</div>
         <div className="text-sm font-medium text-gray-700 mt-1">
-          {sale.items?.name ?? sale.item_name ?? <span className="text-gray-400 italic">Unlinked sale</span>}
+          {saleDisplayName(sale) ?? <span className="text-gray-400 italic">Unlinked sale</span>}
         </div>
+        {sale.custom_name && (sale.items?.name || sale.item_name) && (
+          <div className="text-xs text-gray-400 mt-0.5 break-words">
+            Original: {sale.items?.name ?? sale.item_name}
+            {sale.items?.name && sale.item_name && sale.item_name !== sale.items.name ? ` · listing: ${sale.item_name}` : ''}
+          </div>
+        )}
         <div className="flex items-center gap-2 mt-1.5 flex-wrap">
           <PlatformBadge platform={sale.platform} />
           {paymentMethodLabel(sale.payment_method) && (
@@ -409,13 +436,37 @@ function SaleDetail({ sale, netPayoutBySale, onLinkItem, onEdit, onDelete, onPro
   )
 }
 
+/** Why a row is listed under "Needs attention" (shown only while that filter is on). */
+function AttentionChips({ reasons }: { reasons: AttentionReason[] }) {
+  if (!reasons.length) return null
+  return (
+    <div className="mt-1 flex flex-wrap gap-1">
+      {reasons.map(r => (
+        <span key={r} className="px-1.5 py-0.5 text-[10px] font-medium rounded bg-amber-100 text-amber-800">{ATTENTION_LABELS[r]}</span>
+      ))}
+    </div>
+  )
+}
+
 // ─── Page ─────────────────────────────────────────────────────────────────────
+
+type SaleSortField = 'date' | 'item' | 'platform' | 'qty' | 'price' | 'net' | 'status'
+
+/** Status column order: problems first when sorted high→low. */
+function saleStatusKey(s: Sale): string {
+  const inv = s.inventory_status === 'oversold' ? 'Oversold' : s.inventory_status === 'reconciled' ? 'Reconciled' : 'OK'
+  const ret = s.return_status === 'full' ? ' · Returned' : s.return_status === 'partial' ? ' · Partial Return' : ''
+  return inv + ret
+}
 
 export default function SalesPage() {
   const [period, setPeriod] = useState<PeriodPreset>('ytd')
   const [search, setSearch] = useState('')
   const [platformFilter, setPlatformFilter] = useState<string | null>(null)
   const [returnFilter, setReturnFilter] = useState<'all' | 'none' | 'has_return' | 'units_out' | 'unconfirmed'>('all')
+  // 'any' = at least one reason (saleAttention in lib/saleInventory.ts).
+  const { sortField, sortDir, toggleSort, setSortField, setSortDir } = useSort<SaleSortField>('date', 'desc', ['item', 'platform', 'status'])
+  const [attentionFilter, setAttentionFilter] = useState<'all' | 'any' | AttentionReason>('all')
   // Bulk "what happened?" on fully refunded sales (resolve_sale_refund).
   const [pickedIds, setPickedIds] = useState<Set<string>>(new Set())
   const [pickAnchor, setPickAnchor] = useState<string | null>(null)
@@ -444,10 +495,24 @@ export default function SalesPage() {
     },
   })
 
-  const { data: { sales, netPayoutBySale } = { sales: [], netPayoutBySale: {} }, isLoading } = useQuery({
+  const periodQuery = useQuery({
     queryKey: ['sales', range.start, range.end],
     queryFn: () => fetchSales(range.start, range.end),
   })
+  // Typing a search looks across ALL dates, not just the selected period:
+  // finding a sale must not depend on guessing its date first (2026-12-03).
+  const searchTerm = search.trim().toLowerCase()
+  const searching = searchTerm.length > 0
+  const allQuery = useQuery({
+    queryKey: ['sales', null, null],
+    queryFn: () => fetchSales(null, null),
+    enabled: searching,
+  })
+  const activeQuery = searching ? allQuery : periodQuery
+  const { sales, netPayoutBySale } = activeQuery.data ?? EMPTY_SALES
+  const periodSales = periodQuery.data?.sales ?? EMPTY_SALES.sales
+  const isLoading = activeQuery.isLoading
+  const loadError = activeQuery.error
 
   const inList = deepSaleId ? sales.find(s => s.id === deepSaleId) ?? null : null
   const { data: deepSale } = useQuery({
@@ -455,7 +520,11 @@ export default function SalesPage() {
     enabled: !!deepSaleId && !inList,
     queryFn: () => fetchSaleById(deepSaleId!),
   })
-  const selected = deepSaleId ? (inList ?? deepSale?.sale ?? null) : localSelected
+  // A row click keeps a snapshot; read the current row from the list so the
+  // panel reflects changes made in it (link / unlink / refund decisions).
+  const selected = deepSaleId
+    ? (inList ?? deepSale?.sale ?? null)
+    : (localSelected ? (sales.find(s => s.id === localSelected.id) ?? localSelected) : null)
   const detailNetPayouts = deepSaleId && !inList && deepSale ? deepSale.netPayoutBySale : netPayoutBySale
 
   const platformOptions = useMemo(() => {
@@ -463,6 +532,18 @@ export default function SalesPage() {
     for (const s of sales) { if (s.platform) seen.add(s.platform) }
     return [...seen].sort()
   }, [sales])
+
+  // Attention reasons per sale, and how many sales have each (counts follow
+  // the loaded period or search, not the other filters).
+  const attentionBySale = useMemo(() => new Map(sales.map(s => [s.id, saleAttention(s)])), [sales])
+  const attentionCounts = useMemo(() => {
+    const c: Record<'any' | AttentionReason, number> = { any: 0, needs_link: 0, partly_covered: 0, refund_unconfirmed: 0, no_payment_method: 0 }
+    for (const reasons of attentionBySale.values()) {
+      if (reasons.length) c.any++
+      for (const r of reasons) c[r]++
+    }
+    return c
+  }, [attentionBySale])
 
   const filtered = useMemo(() => {
     return sales.filter(s => {
@@ -473,10 +554,18 @@ export default function SalesPage() {
       if (returnFilter === 'has_return' && !hasReturn) return false
       if (returnFilter === 'units_out' && !(s.return_status === 'full' && unitsTaken(s) > 0)) return false
       if (returnFilter === 'unconfirmed' && !(s.return_status === 'full' && !s.trade_id && unitsTaken(s) === 0 && s.inventory_status !== 'reconciled')) return false
-      if (!search) return true
-      const q = search.toLowerCase()
+      if (attentionFilter !== 'all') {
+        const reasons = attentionBySale.get(s.id) ?? []
+        if (attentionFilter === 'any' ? reasons.length === 0 : !reasons.includes(attentionFilter)) return false
+      }
+      if (!searching) return true
+      const q = searchTerm
       return (
+        // Both names: an unlinked sale (or one just unlinked) has only its
+        // listing title in item_name, and must stay findable by it.
+        (s.custom_name ?? '').toLowerCase().includes(q) ||
         (s.items?.name ?? '').toLowerCase().includes(q) ||
+        (s.item_name ?? '').toLowerCase().includes(q) ||
         (s.external_order_id ?? '').toLowerCase().includes(q) ||
         (s.platform ?? '').toLowerCase().includes(q) ||
         (s.payment_method ?? '').toLowerCase().includes(q) ||
@@ -484,7 +573,21 @@ export default function SalesPage() {
         formatPaymentSplits(s.payments).toLowerCase().includes(q)
       )
     })
-  }, [sales, search, platformFilter, returnFilter])
+  }, [sales, searching, searchTerm, platformFilter, returnFilter, attentionFilter, attentionBySale])
+
+  // Sorted view of the filtered list. Default (date, newest first) matches
+  // the server order, so an untouched sort looks the same as before.
+  const sorted = useMemo(() => sortRows(filtered, (s): string | number | null => {
+    switch (sortField) {
+      case 'date': return s.sold_at
+      case 'item': return saleDisplayName(s)
+      case 'platform': return s.platform ?? null
+      case 'qty': return s.quantity
+      case 'price': return s.sale_price
+      case 'net': return netPayoutFor(s, netPayoutBySale)
+      case 'status': return saleStatusKey(s)
+    }
+  }, sortDir), [filtered, sortField, sortDir, netPayoutBySale])
 
   const totalRevenue = filtered
     .filter(s => s.return_status !== 'full')
@@ -497,12 +600,12 @@ export default function SalesPage() {
 
   // Bulk resolve: only fully refunded, non-trade sales can be picked.
   const pickable = useMemo(() => filtered.filter(s => s.return_status === 'full' && !s.trade_id), [filtered])
-  const pickSig = `${range.start}|${range.end}|${search}|${platformFilter}|${returnFilter}`
+  const pickSig = `${range.start}|${range.end}|${search}|${platformFilter}|${returnFilter}|${attentionFilter}`
   const [lastPickSig, setLastPickSig] = useState(pickSig)
   if (pickSig !== lastPickSig) { setLastPickSig(pickSig); setPickedIds(new Set()); setPickAnchor(null) }
   function togglePick(id: string, shiftKey: boolean) {
     const pickableIds = new Set(pickable.map(s => s.id))
-    setPickedIds(prev => selectRange(filtered.map(s => s.id), prev, shiftKey ? pickAnchor : null, id, rid => pickableIds.has(rid)))
+    setPickedIds(prev => selectRange(sorted.map(s => s.id), prev, shiftKey ? pickAnchor : null, id, rid => pickableIds.has(rid)))
     setPickAnchor(id)
   }
   const allPicked = pickable.length > 0 && pickable.every(s => pickedIds.has(s.id))
@@ -533,8 +636,8 @@ export default function SalesPage() {
   const shortcutSales = useMemo(
     // Same rule as everywhere else (needsInventoryLink): a fully refunded sale
     // (cancelled / came back) never needs a link, even without an item.
-    () => (sales ?? []).filter(s => !s.item_id && s.item_name && needsInventoryLink(s)),
-    [sales]
+    () => periodSales.filter(s => !s.item_id && s.item_name && needsInventoryLink(s)),
+    [periodSales]
   )
 
   return (
@@ -546,13 +649,17 @@ export default function SalesPage() {
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
               <span className="text-gray-500">{formatUSD(totalRevenue)} revenue</span>
               {needsLink > 0 && (
-                <span className="bg-amber-100 text-amber-700 px-2 py-0.5 rounded-full text-xs font-medium">
+                <button
+                  type="button"
+                  onClick={() => setAttentionFilter('needs_link')}
+                  className="bg-amber-100 text-amber-700 px-2 py-0.5 rounded-full text-xs font-medium hover:bg-amber-200"
+                >
                   {needsLink} need inventory link
-                </span>
+                </button>
               )}
             </div>
           </div>
-          <PeriodPicker value={period} onChange={p => { setPeriod(p); setPlatformFilter(null); setReturnFilter('all') }} />
+          <PeriodPicker value={period} onChange={p => { setPeriod(p); setPlatformFilter(null); setReturnFilter('all'); setAttentionFilter('all') }} />
           <div className="grid grid-cols-2 gap-2 md:flex md:items-center">
             <input
               value={search}
@@ -560,6 +667,9 @@ export default function SalesPage() {
               placeholder="Search item, order ID, platform, payment…"
               className="col-span-2 w-full md:w-64 border border-gray-200 rounded-lg px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-gray-900"
             />
+            {searching && (
+              <span className="col-span-2 text-xs text-gray-500 whitespace-nowrap">Searching all dates</span>
+            )}
             <select
               value={platformFilter ?? ''}
               onChange={e => setPlatformFilter(e.target.value || null)}
@@ -581,6 +691,36 @@ export default function SalesPage() {
               <option value="units_out">Refunded, units still out</option>
               <option value="unconfirmed">Refunded, not yet confirmed</option>
             </select>
+            <select
+              value={attentionFilter}
+              onChange={e => setAttentionFilter(e.target.value as 'all' | 'any' | AttentionReason)}
+              aria-label="Needs attention"
+              className={`min-w-0 border rounded-lg px-2 py-1.5 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-gray-900 ${attentionFilter === 'all' ? 'border-gray-200 text-gray-700' : 'border-amber-400 text-amber-800'}`}
+            >
+              <option value="all">All sales</option>
+              <option value="any">Needs attention ({attentionCounts.any})</option>
+              {(Object.keys(ATTENTION_LABELS) as AttentionReason[]).map(r => (
+                <option key={r} value={r}>{ATTENTION_LABELS[r]} ({attentionCounts[r]})</option>
+              ))}
+            </select>
+            {/* Phones have no column headers: sort lives here. */}
+            <select
+              value={`${sortField}:${sortDir}`}
+              onChange={e => { const [f, d] = e.target.value.split(':') as [SaleSortField, 'asc' | 'desc']; setSortField(f); setSortDir(d) }}
+              aria-label="Sort"
+              className="md:hidden min-w-0 border border-gray-200 rounded-lg px-2 py-1.5 text-sm text-gray-700 bg-white focus:outline-none focus:ring-2 focus:ring-gray-900"
+            >
+              <option value="date:desc">Newest first</option>
+              <option value="date:asc">Oldest first</option>
+              <option value="price:desc">Price: high → low</option>
+              <option value="price:asc">Price: low → high</option>
+              <option value="net:desc">Net payout: high → low</option>
+              <option value="net:asc">Net payout: low → high</option>
+              <option value="item:asc">Item A–Z</option>
+              <option value="platform:asc">Platform A–Z</option>
+              <option value="qty:desc">Quantity: most first</option>
+              <option value="status:asc">Status</option>
+            </select>
             <div className="hidden md:block md:flex-1" />
             <button
               onClick={() => setShowRecordSale(true)}
@@ -594,6 +734,10 @@ export default function SalesPage() {
         <div className="flex-1 overflow-y-auto">
           {isLoading ? (
             <div className="p-8 text-center text-gray-400 text-sm">Loading sales…</div>
+          ) : loadError ? (
+            // A failed load must not read as "no matches" (it once hid every
+            // sale of a full year behind an empty search result).
+            <div className="p-8 text-center text-red-600 text-sm">Couldn't load sales: {(loadError as Error).message}</div>
           ) : filtered.length === 0 ? (
             <div className="p-8 text-center text-gray-400 text-sm">No sales found.</div>
           ) : (
@@ -631,9 +775,9 @@ export default function SalesPage() {
             )}
             {/* Phones: one tappable card per sale */}
             <ul className="md:hidden divide-y divide-gray-100 bg-white">
-              {filtered.map(sale => {
+              {sorted.map(sale => {
                 const payout = netPayoutFor(sale, netPayoutBySale)
-                const name = sale.items?.name ?? sale.item_name
+                const name = saleDisplayName(sale)
                 return (
                   <li
                     key={sale.id}
@@ -650,6 +794,7 @@ export default function SalesPage() {
                           {!sale.items?.name && sale.item_name && needsInventoryLink(sale) && '⚠️ '}
                           {name ?? <span className="text-gray-400">No item linked</span>}
                         </div>
+                        {attentionFilter !== 'all' && <AttentionChips reasons={attentionBySale.get(sale.id) ?? []} />}
                         <div className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-gray-500">
                           <span className="tabular-nums">{sale.sold_at.slice(0, 10)}</span>
                           {sale.quantity !== 1 && <span>· Qty {sale.quantity}</span>}
@@ -711,17 +856,17 @@ export default function SalesPage() {
                         onChange={() => setPickedIds(allPicked ? new Set() : new Set(pickable.map(s => s.id)))} />
                     )}
                   </th>
-                  <th className="text-left px-4 py-2.5 text-xs font-medium text-gray-500 w-24">Date</th>
-                  <th className="text-left px-4 py-2.5 text-xs font-medium text-gray-500">Item</th>
-                  <th className="text-left px-4 py-2.5 text-xs font-medium text-gray-500 w-24">Platform</th>
-                  <th className="text-center px-4 py-2.5 text-xs font-medium text-gray-500 w-16">Qty</th>
-                  <th className="text-right px-4 py-2.5 text-xs font-medium text-gray-500 w-24">Price</th>
-                  <th className="text-right px-4 py-2.5 text-xs font-medium text-gray-500 w-24">Net Payout</th>
-                  <th className="text-left px-4 py-2.5 text-xs font-medium text-gray-500 w-24">Status</th>
+                  <SortableTh field="date" label="Date" className="w-24" sortField={sortField} sortDir={sortDir} onSort={toggleSort} />
+                  <SortableTh field="item" label="Item" sortField={sortField} sortDir={sortDir} onSort={toggleSort} />
+                  <SortableTh field="platform" label="Platform" className="w-24" sortField={sortField} sortDir={sortDir} onSort={toggleSort} />
+                  <SortableTh field="qty" label="Qty" align="center" className="w-16" sortField={sortField} sortDir={sortDir} onSort={toggleSort} />
+                  <SortableTh field="price" label="Price" align="right" className="w-24" sortField={sortField} sortDir={sortDir} onSort={toggleSort} />
+                  <SortableTh field="net" label="Net Payout" align="right" className="w-24" sortField={sortField} sortDir={sortDir} onSort={toggleSort} />
+                  <SortableTh field="status" label="Status" className="w-24" sortField={sortField} sortDir={sortDir} onSort={toggleSort} />
                 </tr>
               </thead>
               <tbody>
-                {filtered.map(sale => (
+                {sorted.map(sale => (
                   <tr
                     key={sale.id}
                     className={`data-row border-b border-gray-100 ${selected?.id === sale.id ? 'selected' : ''}`}
@@ -739,8 +884,10 @@ export default function SalesPage() {
                     <td className="px-4 py-2.5">
                       {sale.items?.name ? (
                         <>
-                          <div className="font-medium text-gray-900 truncate max-w-xs">{sale.items.name}</div>
-                          {sale.items.category && (
+                          <div className="font-medium text-gray-900 truncate max-w-xs">{saleDisplayName(sale)}</div>
+                          {sale.custom_name ? (
+                            <div className="text-xs text-gray-400 truncate max-w-xs">{sale.items.name}</div>
+                          ) : sale.items.category && (
                             <div className="text-xs text-gray-400">{sale.items.category}</div>
                           )}
                           {needsInventoryLink(sale) && (
@@ -754,7 +901,7 @@ export default function SalesPage() {
                         </>
                       ) : sale.item_name ? (
                         <div>
-                          <div className="font-medium text-gray-900 truncate max-w-xs">{needsInventoryLink(sale) && '⚠️ '}{sale.item_name}</div>
+                          <div className="font-medium text-gray-900 truncate max-w-xs">{needsInventoryLink(sale) && '⚠️ '}{saleDisplayName(sale)}</div>
                           {needsInventoryLink(sale) && (
                             <button
                               onClick={e => { e.stopPropagation(); setLinkSale(sale) }}
@@ -774,6 +921,7 @@ export default function SalesPage() {
                       ) : (
                         <span className="text-gray-400 text-xs">No item (refunded)</span>
                       )}
+                      {attentionFilter !== 'all' && <AttentionChips reasons={attentionBySale.get(sale.id) ?? []} />}
                     </td>
                     <td className="px-4 py-2.5">
                       {sale.trade_id ? (

@@ -1,11 +1,12 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Package, Check, Link2, RotateCcw } from 'lucide-react'
+import { Package, Check, Link2, RotateCcw, Unlink } from 'lucide-react'
 import { useItems, itemUnitsInStock } from '../lib/queries'
-import { linkSaleToItem, resolveSaleRefund } from '../lib/mutations'
-import { saleInventoryState, suggestItems, looksLikeSingleCard } from '../lib/saleInventory'
+import { linkSaleToItem, resolveSaleRefund, unlinkSaleFromItem } from '../lib/mutations'
+import { saleInventoryState, suggestItems, looksLikeSingleCard, unitsTaken } from '../lib/saleInventory'
 import { formatUSD } from '../lib/utils'
 import type { Sale } from '../lib/types'
+import ConfirmDialog from './ConfirmDialog'
 
 /**
  * Sale panel "Inventory" box: shows what the sale did to inventory and asks
@@ -24,6 +25,7 @@ export default function SaleInventoryBox({ sale, onChooseItem, onProcessReturn }
   const [expanded, setExpanded] = useState(false)
   const [msg, setMsg] = useState<string | null>(null)
   const [err, setErr] = useState<string | null>(null)
+  const [confirmUnlink, setConfirmUnlink] = useState(false)
 
   const wantsSuggestions = state.kind === 'needs_link' || state.kind === 'refund_kept_unlinked'
     || ((state.kind === 'refund_not_out' || (state.kind === 'partial' && state.units === 0)) && expanded)
@@ -68,7 +70,25 @@ export default function SaleInventoryBox({ sale, onChooseItem, onProcessReturn }
     onSuccess: r => { setErr(null); setMsg(r.units_restored ? `${r.units_restored} unit(s) put back in inventory. Refund unchanged.` : 'Confirmed: cancelled / came back. Refund unchanged.'); invalidate() },
     onError: (e: Error) => setErr(e.message),
   })
-  const busy = link.isPending || restore.isPending
+  // Wrong item or wrong lots: unlink_sale_from_item puts every unit back on
+  // the lot it came from and clears the item, so the sale can be linked again.
+  const unlink = useMutation({
+    mutationFn: () => unlinkSaleFromItem(sale.id),
+    onSuccess: r => {
+      setErr(null)
+      setConfirmUnlink(false)
+      setMsg(`Unlinked: ${r.units_restored} unit${r.units_restored === 1 ? '' : 's'} put back on ${r.movements_removed === 1 ? 'its lot' : 'their lots'}. Link the right item below.`)
+      invalidate()
+    },
+    onError: (e: Error) => { setConfirmUnlink(false); setErr(e.message) },
+  })
+  const busy = link.isPending || restore.isPending || unlink.isPending
+  const unlinkButton = (
+    <button type="button" disabled={busy} onClick={() => setConfirmUnlink(true)}
+      className="inline-flex items-center gap-1 text-blue-600 hover:text-blue-800 font-medium disabled:opacity-50">
+      <Unlink size={12} /> Wrong item? Unlink from inventory
+    </button>
+  )
 
   const single = looksLikeSingleCard(title)
   const suggestionsList = (
@@ -113,6 +133,7 @@ export default function SaleInventoryBox({ sale, onChooseItem, onProcessReturn }
           {state.units < sale.quantity && <span className="text-amber-700"> · {sale.quantity - state.units} not covered (oversold)</span>}
         </div>
       )
+      body = <div className="space-y-2">{body}{unlinkButton}</div>
       break
     case 'needs_link':
       tone = 'border-amber-300 bg-amber-50'
@@ -194,6 +215,7 @@ export default function SaleInventoryBox({ sale, onChooseItem, onProcessReturn }
             className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-gray-300 bg-white font-medium text-gray-700 hover:border-gray-500 disabled:opacity-50">
             <RotateCcw size={12} /> It came back / never shipped: put {state.units === 1 ? 'it' : `${state.units} units`} back in inventory
           </button>
+          <div>{unlinkButton}</div>
         </div>
       )
       break
@@ -227,6 +249,20 @@ export default function SaleInventoryBox({ sale, onChooseItem, onProcessReturn }
       {body}
       {msg && <div className="mt-2 text-emerald-700 flex items-center gap-1"><Link2 size={12} /> {msg}</div>}
       {err && <div className="mt-2 text-red-600">{err}</div>}
+      <ConfirmDialog
+        open={confirmUnlink}
+        title="Unlink from inventory?"
+        message={`The ${unitsLabel(sale)} this sale took go back on the lot${sale.quantity === 1 ? '' : 's'} they came from and the item link is cleared. The sale's price, fees and taxes don't change; its cost of goods sold is removed until you link it again.`}
+        confirmLabel="Unlink"
+        loading={unlink.isPending}
+        onConfirm={() => unlink.mutate()}
+        onCancel={() => setConfirmUnlink(false)}
+      />
     </div>
   )
+}
+
+function unitsLabel(sale: Sale): string {
+  const n = unitsTaken(sale)
+  return n === 1 ? 'unit' : `${n} units`
 }

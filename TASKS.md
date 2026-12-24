@@ -10,20 +10,20 @@ Web is the primary client; it shares one Supabase project/schema with the iOS ap
 
 ## 🧹 Books cleanup — 2025 amended return + 2026 filing
 
-> New session? Start with [`docs/books-cleanup-handoff.md`](docs/books-cleanup-handoff.md).
+> New session? Start with [`docs/books-cleanup-handoff.md`](docs/books-cleanup-handoff.md), then the checklist [`docs/books-next-steps.md`](docs/books-next-steps.md).
 
 **Phases**
 - [ ] **Phase 2: classify incoming money.** The Tie-Out card lists wallet deposits (PayPal, Zelle, Cash App, Venmo) in 2025 and 2026 with no recorded sales. For each deposit decide: a sale (→ Phase 3) or a transfer / personal item. Also any uncategorized credits on business accounts.
 - [ ] **Phase 3: missing sales.** P2P, cash, Whatnot / Facebook and other non-imported sales for 2025–26, from wallet statements and records. One-off loads through the same code path as Record Sale; one summary sale per channel per month where line detail is gone. Includes one grading-company consignment sale (October 2025) whose deposit has no sale.
 - [ ] **Set a payment method on every in-person sale** that has none (the Tie-Out flags them; they can't be matched to a wallet otherwise). Then check the in-person sales paid by Venmo in 2026 that have no Venmo deposit.
 - [ ] **Phase 4: missing expenses.** Business expenses that never reached the bank (cash at shows, purchases from wallet balances). Also check statements of accounts the app doesn't sync (a closed checking account, the unlinked business account) for business expenses.
-- [ ] **Phase 5: year-end inventory values.** Enter 2024 ending (from the filed return), then confirm 2025 and 2026 in the Part III card (lot-based estimates are shown until saved).
+- [ ] **Phase 5: year-end inventory values.** ~~Enter 2024 ending (from the filed return)~~ (done 2026-12-01), then confirm 2025 and 2026 in the Part III card (lot-based estimates are shown until saved).
 - [ ] **Phase 6: close each year.** Before closing 2026, re-import November–December: eBay Order Earnings + Transaction Report, Amazon report, TCGplayer orders. Then Schedule C per line for 2025 and 2026, compare 2025 with the filed return, hand to the preparer (1040-X decision) with the [open questions](docs/books-cleanup-handoff.md#open-questions-for-the-preparer).
 
 **Owner actions**
 - [ ] **Ask TCGplayer support about the cancelled January 2026 payout** (initiated to the closed checking account, cancelled the next day, never re-sent per the payout history). It's the only unexplained TCGplayer money.
 - [ ] **Held for manual review:**
-  - Credit-line payments tagged `cost_of_goods` (5 rows, early 2025): if the purchases they paid for are already in the books they double-count → `transfer`; otherwise record those purchases, then re-tag.
+  - ~~Credit-line payments tagged `cost_of_goods`~~: checked 2026-12-02, the 2025 PayPal Credit payments are all `transfer` and the line's purchases are now added from its statements (see the decision log). Re-check if any other credit line exists.
   - A retailer charge (September 2025) that includes a membership fee: split the membership into "Memberships" (Line 27a).
   - Memberships recorded as inventory lots (several subscriptions): remove the lots and move that part of each charge out of cost of goods.
   - A possible second charge for a multi-unit order (same day and card, slightly below the order total): unused; one sale stays one unit short.

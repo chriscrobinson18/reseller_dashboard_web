@@ -3,6 +3,7 @@
 Knowledge base for the Reseller Dashboard web app, for humans and for AI agents before they change anything. Keep it current: see the maintenance rule in [`/CLAUDE.md`](../CLAUDE.md). This repo is **public** — no amounts, merchant names, account or order numbers, or personal names in any doc.
 
 **Start here**
+- **[books-next-steps.md](books-next-steps.md)** — the current books checklist: stage order and open items
 - **[books-cleanup-handoff.md](books-cleanup-handoff.md)** — 2025–26 books cleanup: working rules, the **decision log**, where things stand, production change history
 - [`/TASKS.md`](../TASKS.md) — open work only (action items); history lives in these docs
 

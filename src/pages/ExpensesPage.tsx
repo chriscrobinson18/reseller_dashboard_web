@@ -1,12 +1,15 @@
-import { useState, useMemo, useEffect, useDeferredValue, useRef } from 'react'
+import { useState, useMemo, useEffect, useDeferredValue, useRef, useCallback } from 'react'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { Search, Filter, ChevronDown, Plus, Pencil, Trash2, Tag, X, ExternalLink, ArrowUp, ArrowDown, Lock, Scale } from 'lucide-react'
+import { Search, Filter, ChevronDown, Plus, Pencil, Trash2, Tag, X, ExternalLink, Lock, Scale } from 'lucide-react'
+import { SortableTh } from '../components/SortableTh'
+import { useSort, sortRows } from '../lib/sortRows'
 import { supabase } from '../lib/supabase'
 import { getPeriodRange, type PeriodPreset } from '../lib/periods'
-import { resolveCategory } from '../lib/categories'
+import { resolveCategory, isSaleDerivedTransaction } from '../lib/categories'
 import { parseSearchTerms, buildSearchIndex, matchesTerms } from '../lib/transactionSearch'
-import { formatUSD, formatDate, formatShortDate, selectRange } from '../lib/utils'
-import { updateTransaction, deleteTransaction, unpairNetZero } from '../lib/mutations'
+import { formatUSD, formatDate, formatShortDate, selectRange, merchantDisplayName } from '../lib/utils'
+import { updateTransaction, deleteTransaction, unpairNetZero, renameTransaction } from '../lib/mutations'
+import UndoToast from '../components/UndoToast'
 import PeriodPicker from '../components/PeriodPicker'
 import CategoryBadge from '../components/CategoryBadge'
 import { ReviewBadge, ReviewControl } from '../components/ReviewMarker'
@@ -16,6 +19,7 @@ import ConfirmDialog from '../components/ConfirmDialog'
 import AddTransactionModal from '../components/modals/AddTransactionModal'
 import ManageCategoriesModal from '../components/modals/ManageCategoriesModal'
 import TransactionInventorySection from '../components/TransactionInventorySection'
+import PurchaseCreditSection from '../components/PurchaseCreditSection'
 import ReceiptSection from '../components/ReceiptSection'
 import { Field, inputCls } from '../components/Modal'
 import TradeDetailSlideOver from '../components/TradeDetailSlideOver'
@@ -74,34 +78,9 @@ async function bulkUpdateCategory(ids: string[], category: string | null) {
 
 // ─── Sortable column header ──────────────────────────────────────────────────
 
-function SortableTh({ field, label, width, align, sortField, sortDir, onSort }: {
-  field: 'date' | 'amount' | 'merchant'
-  label: string
-  width?: string
-  align?: 'left' | 'right'
-  sortField: 'date' | 'amount' | 'merchant'
-  sortDir: 'asc' | 'desc'
-  onSort: (field: 'date' | 'amount' | 'merchant') => void
-}) {
-  const active = sortField === field
-  const Icon = sortDir === 'asc' ? ArrowUp : ArrowDown
-  return (
-    <th className={`px-4 py-2.5 text-xs font-medium text-gray-500 ${width ?? ''} ${align === 'right' ? 'text-right' : 'text-left'}`}>
-      <button
-        type="button"
-        onClick={() => onSort(field)}
-        className={`inline-flex items-center gap-1 hover:text-gray-900 transition-colors ${active ? 'text-gray-900' : ''} ${align === 'right' ? 'flex-row-reverse' : ''}`}
-      >
-        {label}
-        {active && <Icon size={11} />}
-      </button>
-    </th>
-  )
-}
-
 // ─── Transaction detail slide-over ───────────────────────────────────────────
 
-function TransactionDetail({ tx, onClose, onOpenTrade, onManage }: { tx: Transaction; onClose: () => void; onOpenTrade: (id: string) => void; onManage: () => void }) {
+function TransactionDetail({ tx, onClose, onOpenTrade, onManage, onDelete }: { tx: Transaction; onClose: () => void; onOpenTrade: (id: string) => void; onManage: () => void; onDelete: (tx: Transaction) => void }) {
   const qc = useQueryClient()
   const ownerLocked = tx.review_status === 'owner_reviewed'
   const catLocked = !!tx.trade_id || ownerLocked
@@ -120,6 +99,15 @@ function TransactionDetail({ tx, onClose, onOpenTrade, onManage }: { tx: Transac
   const [eAmount, setEAmount] = useState(String(Math.abs(tx.amount)))
   const [eDirection, setEDirection] = useState<'expense' | 'income'>(tx.amount < 0 ? 'expense' : 'income')
   const [eMerchant, setEMerchant] = useState(tx.merchant ?? '')
+
+  // Rename (transactions.custom_merchant): works on bank rows too; sync never
+  // overwrites it and `merchant` keeps the bank descriptor for matching.
+  const [renaming, setRenaming] = useState(false)
+  const [rName, setRName] = useState('')
+  const renameMutation = useMutation({
+    mutationFn: (name: string | null) => renameTransaction(tx.id, name),
+    onSuccess: () => { qc.invalidateQueries({ queryKey: ['transactions'] }); setRenaming(false) },
+  })
 
   const catMutation = useMutation({
     mutationFn: (cat: string | null) => updateCategory(tx.id, cat),
@@ -148,10 +136,6 @@ function TransactionDetail({ tx, onClose, onOpenTrade, onManage }: { tx: Transac
     onSuccess: () => { qc.invalidateQueries({ queryKey: ['transactions'] }); setEditing(false) },
   })
 
-  const deleteMutation = useMutation({
-    mutationFn: () => deleteTransaction(tx.id),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: ['transactions'] }); onClose() },
-  })
 
   const isExpense = tx.amount < 0
   const { data: customsInDetail = [] } = useCustomCategories()
@@ -233,7 +217,7 @@ function TransactionDetail({ tx, onClose, onOpenTrade, onManage }: { tx: Transac
 
       {isPlaid && (
         <p className="text-xs text-gray-400">
-          Bank-synced transaction — fields are read-only (editable: category &amp; notes). Deleting removes it locally.
+          Bank-synced transaction: amount and date come from the bank (editable: name, category &amp; notes). Deleting removes it locally.
         </p>
       )}
 
@@ -292,11 +276,11 @@ function TransactionDetail({ tx, onClose, onOpenTrade, onManage }: { tx: Transac
                     rel="noopener noreferrer"
                     className="text-sm font-medium text-gray-900 hover:underline inline-flex items-center gap-1"
                   >
-                    {tx.merchant || '—'}
+                    {merchantDisplayName(tx) || '—'}
                     <ExternalLink size={12} className="text-gray-400" />
                   </a>
                 ) : (
-                  <span className="text-sm font-medium text-gray-900">{tx.merchant || '—'}</span>
+                  <span className="text-sm font-medium text-gray-900">{merchantDisplayName(tx) || '—'}</span>
                 )}
                 {tx.pending && (
                   <span className="text-xs font-medium px-2 py-0.5 rounded-full border bg-amber-50 text-amber-700 border-amber-200">
@@ -318,6 +302,32 @@ function TransactionDetail({ tx, onClose, onOpenTrade, onManage }: { tx: Transac
               {tx.pending && (
                 <div className="text-xs text-gray-400 mt-0.5">Will finalize within a few days.</div>
               )}
+              {tx.custom_merchant && tx.merchant && (
+                <div className="text-xs text-gray-400 mt-0.5 break-words">{isPlaid ? 'Bank descriptor' : 'Original'}: {tx.merchant}</div>
+              )}
+              {renaming ? (
+                <form
+                  className="mt-2 flex gap-1.5"
+                  onSubmit={e => { e.preventDefault(); renameMutation.mutate(rName.trim() && rName.trim() !== tx.merchant ? rName : null) }}
+                >
+                  <input autoFocus value={rName} onChange={e => setRName(e.target.value)} placeholder={tx.merchant ?? 'Name'}
+                    className="min-w-0 flex-1 border border-gray-200 rounded-lg px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-gray-900" />
+                  <button type="submit" disabled={renameMutation.isPending} className="px-2.5 py-1 rounded-lg bg-gray-900 text-white text-xs font-medium disabled:opacity-50">Save</button>
+                  <button type="button" onClick={() => setRenaming(false)} className="px-2 py-1 text-xs text-gray-500">Cancel</button>
+                </form>
+              ) : (
+                <div className="mt-1 flex gap-3 text-xs">
+                  <button type="button" onClick={() => { setRName(merchantDisplayName(tx) ?? ''); setRenaming(true) }} className="text-blue-600 hover:text-blue-800 font-medium">
+                    Rename
+                  </button>
+                  {tx.custom_merchant && (
+                    <button type="button" disabled={renameMutation.isPending} onClick={() => renameMutation.mutate(null)} className="text-gray-500 hover:text-gray-700">
+                      Use {isPlaid ? 'bank' : 'original'} name
+                    </button>
+                  )}
+                </div>
+              )}
+              {renameMutation.error && <div className="text-xs text-red-600 mt-1">{(renameMutation.error as Error).message}</div>}
             </div>
           </div>
         </div>
@@ -480,12 +490,20 @@ function TransactionDetail({ tx, onClose, onOpenTrade, onManage }: { tx: Transac
         </div>
       )}
 
-      {/* Cost of Goods → inventory linking */}
-      {tx.schedule_c_category === 'cost_of_goods' && (
+      {/* Cost of Goods → inventory linking (purchases) or purchase credit (refunds) */}
+      {tx.schedule_c_category === 'cost_of_goods' && tx.amount < 0 && (
         <TransactionInventorySection
           transactionId={tx.id}
           transactionTotal={Math.abs(tx.amount)}
           transactionDate={tx.date}
+        />
+      )}
+      {tx.schedule_c_category === 'cost_of_goods' && tx.amount > 0 && !tx.trade_id && (
+        <PurchaseCreditSection
+          transactionId={tx.id}
+          amount={tx.amount}
+          pending={!!tx.pending}
+          netZeroPaired={!!tx.net_zero_pair_id}
         />
       )}
 
@@ -501,9 +519,8 @@ function TransactionDetail({ tx, onClose, onOpenTrade, onManage }: { tx: Transac
       <ConfirmDialog
         open={confirmDelete}
         title="Delete transaction?"
-        message="This permanently removes the transaction. Any inventory lots linked to it will be unlinked but kept."
-        loading={deleteMutation.isPending}
-        onConfirm={() => deleteMutation.mutate()}
+        message="It disappears now; you have 10 seconds to undo before it's permanently removed. Any inventory lots linked to it will be unlinked but kept."
+        onConfirm={() => { setConfirmDelete(false); onDelete(tx); onClose() }}
         onCancel={() => setConfirmDelete(false)}
       />
     </div>
@@ -541,6 +558,8 @@ function LoadMoreSentinel({ onVisible, pageKey }: { onVisible: () => void; pageK
   return <div ref={ref} aria-hidden className="h-px" />
 }
 
+type TxSortField = 'date' | 'amount' | 'merchant' | 'category' | 'account'
+
 export default function ExpensesPage() {
   const [period, setPeriod] = useState<PeriodPreset>('ytd')
   const [search, setSearch] = useState('')
@@ -552,7 +571,7 @@ export default function ExpensesPage() {
   const [accountFilter, setAccountFilter] = useState<string | null>(null)
   // Cost-of-goods purchases vs inventory lots (2026-11-12): flags purchases
   // that have no lot linked, or lots covering less than the charge.
-  const [lotFilter, setLotFilter] = useState<'all' | 'unlinked' | 'partial'>('all')
+  const [lotFilter, setLotFilter] = useState<'all' | 'unlinked' | 'partial' | 'credit'>('all')
   const [reviewFilter, setReviewFilter] = useState<'all' | 'none' | 'ai_reviewed' | 'owner_reviewed'>('all')
   // Hold only the id, never a snapshot: the detail panel must re-render from
   // freshly-fetched data after a category/notes/field edit, otherwise it keeps
@@ -577,10 +596,36 @@ export default function ExpensesPage() {
   // Last checkbox clicked: the anchor for shift-click range selection.
   const [selectAnchorId, setSelectAnchorId] = useState<string | null>(null)
   const [showBulkCat, setShowBulkCat] = useState(false)
-  const [sortField, setSortField] = useState<'date' | 'amount' | 'merchant'>('date')
-  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc')
+  const { sortField, sortDir, toggleSort, setSortField, setSortDir } = useSort<TxSortField>('date', 'desc', ['merchant', 'category', 'account'])
 
   const qc = useQueryClient()
+
+  // Delayed delete (2026-12-24): Delete hides the row at once and starts a
+  // 10-second Undo bar; the real (hard) delete runs only when the bar
+  // expires, when another delete starts, or when you leave the page. Closing
+  // the tab mid-countdown therefore keeps the row (the safe direction).
+  const [pendingDelete, setPendingDelete] = useState<{ key: number; id: string; label: string } | null>(null)
+  const [deleteError, setDeleteError] = useState<string | null>(null)
+  const pendingRef = useRef(pendingDelete)
+  useEffect(() => { pendingRef.current = pendingDelete }, [pendingDelete])
+  const commitDelete = useCallback((id: string) => {
+    deleteTransaction(id)
+      .then(() => { qc.invalidateQueries({ queryKey: ['transactions'] }); qc.invalidateQueries({ queryKey: ['items'] }) })
+      .catch((e: Error) => setDeleteError(`Delete failed: ${e.message}`))
+  }, [qc])
+  const startDelete = useCallback((tx: Transaction) => {
+    const prev = pendingRef.current
+    if (prev) commitDelete(prev.id) // a second delete finalizes the first
+    setDeleteError(null)
+    setPendingDelete({ key: Date.now(), id: tx.id, label: `Deleted ${merchantDisplayName(tx) ?? 'transaction'} (${formatUSD(tx.amount)})` })
+  }, [commitDelete])
+  const expireDelete = useCallback(() => {
+    const p = pendingRef.current
+    if (p) commitDelete(p.id)
+    setPendingDelete(null)
+  }, [commitDelete])
+  // Leaving the page finalizes a pending delete.
+  useEffect(() => () => { const p = pendingRef.current; if (p) commitDelete(p.id) }, [commitDelete])
   const { data: customsAll = [] } = useCustomCategories()
 
   // Allocated lot cost per transaction (inventory_lot_transactions is the
@@ -589,10 +634,27 @@ export default function ExpensesPage() {
     // Under 'items' so every lot link/unlink (which invalidates ['items']) refreshes it.
     queryKey: ['items', 'lot-allocations'],
     queryFn: async () => {
-      const rows = await fetchAllRows<{ transaction_id: string; allocated_amount: number }>((from, to) => supabase
-        .from('inventory_lot_transactions').select('transaction_id, allocated_amount').order('id').range(from, to))
+      const rows = await fetchAllRows<{
+        transaction_id: string
+        allocated_amount: number
+        returned_quantity: number | null
+        // Many-to-one embed: PostgREST returns one object (the generated type says array).
+        inventory_lots: unknown
+      }>((from, to) => supabase
+        .from('inventory_lot_transactions')
+        .select('transaction_id, allocated_amount, returned_quantity, inventory_lots(deleted_at, box_opening_id)')
+        .order('id').range(from, to))
       const m = new Map<string, number>()
-      for (const r of rows) m.set(r.transaction_id, (m.get(r.transaction_id) ?? 0) + Number(r.allocated_amount))
+      for (const r of rows) {
+        // Only links that still represent inventory count: a deleted lot's link
+        // is left behind by deleteLot (it hid charges whose lots were all
+        // deleted), and cards from a breakdown mirror their box's link (the box
+        // already counts it). A lot closed by a full return still counts.
+        const lot = r.inventory_lots as { deleted_at: string | null; box_opening_id: string | null } | null
+        if (lot?.box_opening_id) continue
+        if (lot?.deleted_at && !(Number(r.returned_quantity ?? 0) > 0)) continue
+        m.set(r.transaction_id, (m.get(r.transaction_id) ?? 0) + Number(r.allocated_amount))
+      }
       return m
     },
   })
@@ -657,10 +719,21 @@ export default function ExpensesPage() {
   }, [transactions])
 
   const lotStatus = useMemo(() => {
-    const status = new Map<string, 'unlinked' | 'partial'>()
+    const status = new Map<string, 'unlinked' | 'partial' | 'credit'>()
     if (!lotAlloc) return status
     for (const t of transactions) {
-      if (t.schedule_c_category !== 'cost_of_goods' || t.amount >= 0 || t.net_zero_pair_id || t.trade_id) continue
+      if (t.schedule_c_category !== 'cost_of_goods' || t.net_zero_pair_id || t.trade_id) continue
+      // Sale-derived / imported report rows are audit copies (e.g. an eBay
+      // Transaction Report "eBay funds purchase" mirrors the manual purchase
+      // that carries the lots). They're hidden from the list by default and
+      // never count on Schedule C, so they don't belong in these worklists:
+      // counting them showed a number the filtered list could never show.
+      if (isSaleDerivedTransaction(t)) continue
+      if (t.amount > 0) {
+        // A Cost of Goods refund not (fully) applied to a purchase as a credit.
+        if (Math.round((lotAlloc.get(t.id) ?? 0) * 100) < Math.round(t.amount * 100)) status.set(t.id, 'credit')
+        continue
+      }
       const alloc = lotAlloc.get(t.id) ?? 0
       if (alloc === 0) status.set(t.id, 'unlinked')
       else if (Math.round(alloc * 100) < Math.round(-t.amount * 100)) status.set(t.id, 'partial')
@@ -668,9 +741,9 @@ export default function ExpensesPage() {
     return status
   }, [transactions, lotAlloc])
   const lotCounts = useMemo(() => {
-    let unlinked = 0, partial = 0
-    for (const v of lotStatus.values()) { if (v === 'unlinked') unlinked++; else partial++ }
-    return { unlinked, partial }
+    let unlinked = 0, partial = 0, credit = 0
+    for (const v of lotStatus.values()) { if (v === 'unlinked') unlinked++; else if (v === 'partial') partial++; else credit++ }
+    return { unlinked, partial, credit }
   }, [lotStatus])
 
   const reviewCounts = useMemo(() => {
@@ -688,6 +761,7 @@ export default function ExpensesPage() {
   const filtered = useMemo(() => {
     const terms = parseSearchTerms(deferredSearch)
     return transactions.filter(t => {
+      if (pendingDelete && t.id === pendingDelete.id) return false // hidden while its Undo bar is up
       if (lotFilter !== 'all' && lotStatus.get(t.id) !== lotFilter) return false
       if (reviewFilter !== 'all' && (t.review_status ?? 'none') !== reviewFilter) return false
       if (!showSaleLinked && (t.related_sale_id || t.source === 'csv_import')) return false
@@ -704,31 +778,21 @@ export default function ExpensesPage() {
       if (accountFilter && t.plaid_account_id !== accountFilter) return false
       return matchesTerms(searchIndex.get(t.id), terms)
     })
-  }, [transactions, showSaleLinked, showNetZeroRows, catFilter, dirFilter, sourceFilter, accountFilter, lotFilter, reviewFilter, lotStatus, deferredSearch, searchIndex])
+  }, [transactions, showSaleLinked, showNetZeroRows, catFilter, dirFilter, sourceFilter, accountFilter, lotFilter, reviewFilter, lotStatus, deferredSearch, searchIndex, pendingDelete])
 
   // Sorted view of the filtered set. Default (date, desc) matches the
   // server's own `.order('date', { ascending: false })`, so leaving sort
   // untouched looks identical to before this existed.
-  const sorted = useMemo(() => {
-    const dir = sortDir === 'asc' ? 1 : -1
-    const withKey = filtered.map((t, i) => ({ t, i })) // stable tiebreak on original order
-    withKey.sort((a, b) => {
-      const cmp = sortField === 'date' ? (a.t.date < b.t.date ? -1 : a.t.date > b.t.date ? 1 : 0)
-        : sortField === 'amount' ? a.t.amount - b.t.amount
-        : (a.t.merchant ?? '').localeCompare(b.t.merchant ?? '')
-      return cmp !== 0 ? cmp * dir : a.i - b.i
-    })
-    return withKey.map(({ t }) => t)
-  }, [filtered, sortField, sortDir])
-
-  function toggleSort(field: 'date' | 'amount' | 'merchant') {
-    if (field === sortField) {
-      setSortDir(d => (d === 'asc' ? 'desc' : 'asc'))
-    } else {
-      setSortField(field)
-      setSortDir(field === 'merchant' ? 'asc' : 'desc')
+  const sorted = useMemo(() => sortRows(filtered, (t): string | number | null => {
+    switch (sortField) {
+      case 'date': return t.date
+      case 'amount': return t.amount
+      case 'merchant': return merchantDisplayName(t)
+      case 'category': return t.schedule_c_category ? resolveCategory(t.schedule_c_category, customsAll)?.label ?? t.schedule_c_category : null
+      case 'account': return t.account_display || t.platform || null
     }
-  }
+  }, sortDir), [filtered, sortField, sortDir, customsAll])
+
 
   // Trade-linked transactions have locked categories (edited via the trade),
   // so they're excluded from bulk selection.
@@ -787,7 +851,11 @@ export default function ExpensesPage() {
     setSelectedIds(allSelected ? new Set() : new Set(selectable.map(t => t.id)))
   }
 
-  const income = filtered.filter(t => t.amount > 0 && t.record_type !== 'settlement').reduce((s, t) => s + t.amount, 0)
+  // Plain totals of the rows in view (every filter applies, nothing else is
+  // excluded): money in = all positive rows, money out = all negative rows.
+  // Settlement deposits used to be left out of "in", which read $0.00 for a
+  // view of deposits. Schedule C totals live on the Dashboard, not here.
+  const income = filtered.filter(t => t.amount > 0).reduce((s, t) => s + t.amount, 0)
   const expenses = filtered.filter(t => t.amount < 0).reduce((s, t) => s + Math.abs(t.amount), 0)
   const uncategorized = transactions.filter(t =>
     !t.schedule_c_category &&
@@ -923,7 +991,7 @@ export default function ExpensesPage() {
             </select>
             <select
               value={lotFilter}
-              onChange={e => setLotFilter(e.target.value as 'all' | 'unlinked' | 'partial')}
+              onChange={e => setLotFilter(e.target.value as 'all' | 'unlinked' | 'partial' | 'credit')}
               disabled={!lotAlloc}
               aria-label="Inventory lots"
               className="min-w-0 border border-gray-200 rounded-lg px-2 py-1.5 text-sm text-gray-700 bg-white focus:outline-none focus:ring-2 focus:ring-gray-900 disabled:opacity-50"
@@ -931,6 +999,7 @@ export default function ExpensesPage() {
               <option value="all">All inventory</option>
               <option value="unlinked">Cost of goods without lots ({lotCounts.unlinked})</option>
               <option value="partial">Cost of goods partly linked ({lotCounts.partial})</option>
+              <option value="credit">Refunds not applied to a purchase ({lotCounts.credit})</option>
             </select>
             <select
               value={reviewFilter}
@@ -947,7 +1016,7 @@ export default function ExpensesPage() {
             <select
               value={`${sortField}:${sortDir}`}
               onChange={e => {
-                const [f, d] = e.target.value.split(':') as ['date' | 'amount' | 'merchant', 'asc' | 'desc']
+                const [f, d] = e.target.value.split(':') as [TxSortField, 'asc' | 'desc']
                 setSortField(f); setSortDir(d)
               }}
               aria-label="Sort"
@@ -959,6 +1028,8 @@ export default function ExpensesPage() {
               <option value="amount:asc">Amount: low → high</option>
               <option value="merchant:asc">Merchant A–Z</option>
               <option value="merchant:desc">Merchant Z–A</option>
+              <option value="category:asc">Category A–Z</option>
+              <option value="account:asc">Account A–Z</option>
             </select>
             <button
               onClick={() => setShowSaleLinked(!showSaleLinked)}
@@ -1031,7 +1102,7 @@ export default function ExpensesPage() {
                     <div className="min-w-0 flex-1">
                       <div className="flex items-baseline justify-between gap-2">
                         <div className="min-w-0 flex-1 text-sm font-medium text-gray-900 truncate">
-                          {tx.merchant || <span className="text-gray-400">—</span>}
+                          {merchantDisplayName(tx) || <span className="text-gray-400">—</span>}
                         </div>
                         <div className={`shrink-0 text-sm font-semibold tabular-nums ${isExpense ? 'text-red-500' : 'text-green-600'}`}>
                           {isExpense ? '-' : '+'}{formatUSD(Math.abs(tx.amount))}
@@ -1087,11 +1158,11 @@ export default function ExpensesPage() {
                       className="align-middle accent-gray-900 disabled:opacity-40"
                     />
                   </th>
-                  <SortableTh field="date" label="Date" width="w-24" sortField={sortField} sortDir={sortDir} onSort={toggleSort} />
+                  <SortableTh field="date" label="Date" className="w-24" sortField={sortField} sortDir={sortDir} onSort={toggleSort} />
                   <SortableTh field="merchant" label="Merchant / Notes" sortField={sortField} sortDir={sortDir} onSort={toggleSort} />
-                  <th className="text-left px-4 py-2.5 text-xs font-medium text-gray-500 w-44">Category</th>
-                  <th className="text-left px-4 py-2.5 text-xs font-medium text-gray-500 w-28">Account</th>
-                  <SortableTh field="amount" label="Amount" width="w-28" align="right" sortField={sortField} sortDir={sortDir} onSort={toggleSort} />
+                  <SortableTh field="category" label="Category" className="w-44" sortField={sortField} sortDir={sortDir} onSort={toggleSort} />
+                  <SortableTh field="account" label="Account" className="w-28" sortField={sortField} sortDir={sortDir} onSort={toggleSort} />
+                  <SortableTh field="amount" label="Amount" className="w-28" align="right" sortField={sortField} sortDir={sortDir} onSort={toggleSort} />
                 </tr>
               </thead>
               <tbody>
@@ -1120,7 +1191,7 @@ export default function ExpensesPage() {
                       <td className="px-4 py-2.5">
                         <div className="flex items-center gap-1.5 font-medium text-gray-900 text-sm">
                           <span className="truncate max-w-xs">
-                            {tx.merchant || <span className="text-gray-400">—</span>}
+                            {merchantDisplayName(tx) || <span className="text-gray-400">—</span>}
                           </span>
                           {tx.is_non_cash && (
                             <span className="inline-block px-1.5 py-0.5 text-[10px] font-medium bg-gray-200 text-gray-700 rounded shrink-0">
@@ -1256,9 +1327,27 @@ export default function ExpensesPage() {
             onClose={() => setSelectedId(null)}
             onOpenTrade={(id) => setOpenTradeId(id)}
             onManage={() => setShowManage(true)}
+            onDelete={startDelete}
           />
         )}
       </SlideOver>
+
+      {pendingDelete && (
+        <UndoToast
+          key={pendingDelete.key}
+          message={pendingDelete.label}
+          onExpire={expireDelete}
+          onUndo={async () => setPendingDelete(null)}
+        />
+      )}
+      {deleteError && !pendingDelete && (
+        <div className="fixed inset-x-0 bottom-4 z-[70] flex justify-center px-4">
+          <div className="flex max-w-md items-center gap-3 rounded-xl bg-red-600 px-4 py-2.5 text-sm text-white shadow-lg" role="alert">
+            <span className="min-w-0">{deleteError}</span>
+            <button type="button" onClick={() => setDeleteError(null)} aria-label="Dismiss" className="shrink-0 text-white/80 hover:text-white"><X size={14} /></button>
+          </div>
+        </div>
+      )}
 
       <AddTransactionModal open={showAddTx} onClose={() => setShowAddTx(false)} />
       <TradeDetailSlideOver tradeId={openTradeId} onClose={() => setOpenTradeId(null)} />

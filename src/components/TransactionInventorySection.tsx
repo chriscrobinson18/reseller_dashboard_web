@@ -97,7 +97,9 @@ export default function TransactionInventorySection({ transactionId, transaction
   // Per-link amount, not the lot's full cost: a split-tender lot is only
   // partly funded by this transaction, and summing full cost would overstate
   // how much of this purchase has been turned into inventory.
-  const allocated = lots.reduce((s, l) => s + Number(l.allocated_amount), 0)
+  // Cards from a breakdown mirror their box's link to this charge; the box lot
+  // already carries that cost, so counting both showed twice the charge.
+  const allocated = lots.filter(l => !l.box_opening_id).reduce((s, l) => s + Number(l.allocated_amount), 0)
   const remaining = transactionTotal - allocated
 
   const pendingQty = parseInt(quantity, 10)
@@ -137,23 +139,32 @@ export default function TransactionInventorySection({ transactionId, transaction
               <div className="flex-1 min-w-0">
                 <div className="text-xs font-medium text-gray-900 truncate">{lot.items?.name ?? 'Item'}</div>
                 <div className="text-xs text-gray-400">
-                  {lot.quantity_purchased} × {formatUSD(lot.unit_cost)} · {lot.quantity_remaining} left
+                  {lot.returned_all
+                    ? <>all {lot.returned_quantity} returned (lot closed)</>
+                    : <>{lot.quantity_purchased} × {formatUSD(lot.unit_cost)} · {lot.quantity_remaining} left</>}
+                  {lot.returned_quantity > 0 && !lot.returned_all && <span className="text-gray-600"> · {lot.returned_quantity} returned</span>}
+                  {lot.credit_amount - lot.return_fee > 0 && (
+                    <span className="text-green-700"> · refund −{formatUSD(lot.credit_amount - lot.return_fee)}</span>
+                  )}
+                  {lot.return_fee > 0 && <span className="text-amber-700"> · fee {formatUSD(lot.return_fee)}</span>}
                 </div>
               </div>
               <div className="text-xs font-medium tabular-nums text-gray-700 text-right">
                 {formatUSD(Number(lot.allocated_amount))}
-                {Math.abs(Number(lot.allocated_amount) - lot.quantity_purchased * lot.unit_cost) >= 0.01 && (
+                {!lot.returned_all && Math.abs(Number(lot.allocated_amount) - lot.credit_amount - lot.quantity_purchased * lot.unit_cost) >= 0.01 && (
                   <div className="text-[10px] font-normal text-gray-400">
                     of {formatUSD(lot.quantity_purchased * lot.unit_cost)} lot
                   </div>
                 )}
               </div>
-              <button
+              {!lot.returned_all && (
+                <button
                 onClick={() => removeMutation.mutate(lot.id)}
                 className="text-gray-300 hover:text-red-500 p-1"
               >
                 <Trash2 size={12} />
               </button>
+              )}
             </div>
           ))}
         </div>
