@@ -89,7 +89,11 @@ For each remaining charge, search Gmail. Card charges usually post 0–5 days af
   - strip tags and search the text for `Qty`, `Model #`, `Subtotal` and `$` amounts to get each line's price and the total;
   - one email per order; a thread can hold several orders, so read each message, not just the first.
   Example extraction: `re.findall(r'alt="([^"]*)"', html)`, keeping the alts that contain "quantity" or "Product Image".
-- **Card ending:** when the email shows the card's last four digits, it should match the charge's account. If it doesn't, that's a mismatch.
+  - **These emails often give only the order total, no per-line prices.** For a multi-item order, take each line's price from a single-item order of the same product (the most reliable source), or from the owner. Don't guess an even split; flag the order instead.
+- **Card ending:** matching last-four digits confirm the account. Digits that don't match are *not* evidence against a match, because some cards use virtual or tokenized numbers (backtest: three different email card endings all posted to one account).
+- **Pre-orders and back-orders are charged at shipment,** often 50–70 days after the order email. If nothing turns up within −30 days, search back up to 90 days for the exact total before skipping.
+- **Cancellations:** retailer "Canceled" emails ("You won't be charged", "temporary hold released") give the order number and the released amount. Use them to rule out orders that have no charge. A partial cancellation releases only part of the hold, so the charge is the original total minus the released amount.
+- **Quantity check:** if an existing lot's units differ from the email's quantity for the same charge, list it for the owner. Don't change it.
 
 **A match is valid only if** the merchant matches **and** the email's total, or a shipment's subtotal, equals the charge to the cent. Re-check every match against the other charges from that merchant, so no email is used twice and no charge gets two emails.
 
