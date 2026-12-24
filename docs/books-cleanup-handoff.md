@@ -120,6 +120,8 @@ Counts only; backups of every change were kept privately.
 - **2026-12-24** — An accidentally deleted bank deposit (Zelle proceeds of an in-person sale) re-created by hand from the bank app as a manual `settlement` row with the account's id and a note (the bank sync does not resend deleted rows). Three stale net-zero pair marks cleared on charges whose refund partners the bank sync had removed (the bank dropped those refunds). App change on the branch: deleting a transaction is delayed 10 seconds with Undo (the row is only hidden until then).
 - **2026-12-24** — Lots added for 18 posted cost-of-goods charges from 2026-12 that were matched to order emails. That's 16 new lots and 4 new items, plus 2 hand-entered lots that had no charge linked to their charge (no duplicates created). One foreign-currency order was confirmed against the Fed H.10 rate, and its foreign transaction fee was folded into the same lots. One existing lot's quantity was corrected to match its order email (same total cost). Three pending charges were left for the next run.
 
+- **2026-12-24** — Owner-directed (sealed product, two sizes, seven same-day charges): two lots of the smaller size that had been filed under the larger size moved to the right item; five unfunded lots linked to the three charges that funded nothing (each charge covered to the cent by its lots' unit costs). Result matches the owner's counts; every charge fully funded, lot cost = charges.
+
 ## Next
 
 See [books-next-steps.md](books-next-steps.md) (the working checklist) and TASKS.md "Books cleanup": Phase 2 (classify wallet deposits), Phase 3 (missing sales), Phase 4 (missing expenses), Phase 5 (year-end inventory values), Phase 6 (close each year and hand to the preparer).
